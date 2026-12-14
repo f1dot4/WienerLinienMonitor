@@ -110,17 +110,23 @@ void OEBBDeparture::event(WStype_t type, uint8_t * payload, size_t length) {
 void OEBBDeparture::get_station() {
     NetworkManager& network = NetworkManager::getInstance();
     Configuration& config = Configuration::getInstance();
-    const String& eva = config.get_eva();
-    int eva_length = eva.length();
-    char url[60] = URL_OEBB;
-    const int pos = strlen(url);
-    if(eva_length){
+    std::vector<String> unique_evas = uniqueCommaTokens(config.get_eva());
+    if (!unique_evas.empty()) {
+        if (unique_evas.size() > 1) {
+            Serial.printf("Multiple distinct EVAs are not supported; using first EVA: %s\n", unique_evas[0].c_str());
+        }
+        const String& eva = unique_evas[0];
+        this->station_eva = eva;
+        size_t eva_length = eva.length();
+        char url[80] = URL_OEBB;
+        const size_t pos = strlen(url);
+        if (pos + eva_length >= sizeof(url)) {
+            Serial.println(F("Configured EVA exceeds URL buffer."));
+            return;
+        }
         if (network.acquire() == pdTRUE) {
             HTTPClient https;
-            for(int i = pos; i<pos+eva_length; i++){
-                url[i] = eva[i-pos];
-            }
-            url[pos+eva_length] = '\0';
+            memcpy(url + pos, eva.c_str(), eva_length + 1);
             Serial.printf("Fetching: %s\n", url);
 
             https.begin(url);
@@ -159,6 +165,7 @@ void OEBBDeparture::get_station() {
     } else {
         this->station_name.clear();
         this->station_id.clear();
+        this->station_eva.clear();
     }
 }
 
@@ -173,22 +180,7 @@ void OEBBDeparture::fill_monitors_from_json(JsonDocument& root) {
     const JsonObject data = root["params"]["data"];
     const JsonArray departures = data["departures"];
     const JsonArray notices = data["specialNotices"];
-    String eva_filter = config.get_eva_filter();
-    std::vector<String> filters;
-    if(eva_filter.length()){
-        int pos = 0, end = eva_filter.indexOf(",", pos);
-        if(end == -1){
-            filters.push_back(eva_filter);
-        } else {
-            do {
-                filters.push_back(eva_filter.substring(pos, end));
-                pos = end+1;
-                end = eva_filter.indexOf(",", pos);
-            } while(end != -1);
-            //Add the last elment
-            filters.push_back(eva_filter.substring(pos));
-        }
-    }
+    std::vector<String> filters = splitCommaTokens(config.get_eva_filter());
 
     if (!departures.isNull()) {
         Serial.printf("Received %d monitor from OEBB API.\n", departures.size());
@@ -270,6 +262,14 @@ void OEBBDeparture::fill_monitors_from_json(JsonDocument& root) {
                 [](const Vehicle& a, const Vehicle& b) {
                         return a.countdown < b.countdown;
                 }
+            );
+        }
+        if (this->station_eva.length() > 0 && !this->monitors.empty()) {
+            std::vector<String> monitor_evas(this->monitors.size(), this->station_eva);
+            this->monitors = buildMonitorSlots(
+                this->monitors,
+                monitor_evas,
+                splitCommaTokens(config.get_eva())
             );
         }
     }

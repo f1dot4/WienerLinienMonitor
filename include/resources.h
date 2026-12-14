@@ -15,14 +15,16 @@ private:
      */
    const static constexpr char* RBLPrompt =
    "Wiener Linien RBL:"
-    "<br>Find your RBL on <a href='https://till.mabe.at/rbl/' target='_blank' title='RBL Search'>https://till.mabe.at/rbl/</a>. Multiple RBLs can be combined by comma-separating them:"
+    "<br>Find your RBL on <a href='https://till.mabe.at/rbl/' target='_blank' title='RBL Search'>https://till.mabe.at/rbl/</a>. Multiple RBLs can be combined by comma-separating them. Repeat an RBL to show fixed next & 2nd next arrivals without toggling:"
     "<br>Example Single: \"49\""
-    "<br>Example Multiple: \"1354,4202\".<br><br><b>RBL:</b>";
+    "<br>Example Multiple: \"1354,4202\""
+    "<br>Example Fixed + Toggle: \"701,701,411\".<br><br><b>RBL:</b>";
 
     const static constexpr char* EVAPrompt =
     "OEBB EVA:"
-    "<br>Find your EVA/IBNR on <a href='https://www.michaeldittrich.de/ibnr/online.php' target='_blank' title='EVA/IBNR Search'>https://www.michaeldittrich.de/ibnr/online.php</a>."
+    "<br>Find your EVA/IBNR on <a href='https://www.michaeldittrich.de/ibnr/online.php' target='_blank' title='EVA/IBNR Search'>https://www.michaeldittrich.de/ibnr/online.php</a>. Repeat the EVA to show fixed next & 2nd next arrivals without toggling:"
     "<br>Example: \"810027\""
+    "<br>Example Fixed: \"810027,810027\""
     "<br><br><b>EVA:</b>";
 
    /**

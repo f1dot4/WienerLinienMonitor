@@ -20,6 +20,95 @@ Monitor* findMonitor(std::vector<Monitor>& monitors, const String& line_name, co
     return nullptr;
 }
 
+std::vector<String> splitCommaTokens(const String& input) {
+    std::vector<String> tokens;
+    int start = 0;
+    int comma = input.indexOf(',', start);
+    while (comma != -1) {
+        String tok = input.substring(start, comma);
+        tok.trim();
+        if (tok.length() > 0) {
+            tokens.push_back(tok);
+        }
+        start = comma + 1;
+        comma = input.indexOf(',', start);
+    }
+    String last = input.substring(start);
+    last.trim();
+    if (last.length() > 0) {
+        tokens.push_back(last);
+    }
+    return tokens;
+}
+
+std::vector<String> uniqueCommaTokens(const String& input) {
+    std::vector<String> unique_tokens;
+    for (const auto& tok : splitCommaTokens(input)) {
+        bool exists = false;
+        for (const auto& existing : unique_tokens) {
+            if (existing == tok) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            unique_tokens.push_back(tok);
+        }
+    }
+    return unique_tokens;
+}
+
+String joinTokens(const std::vector<String>& tokens, const char* separator) {
+    String result;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        if (i > 0) {
+            result += separator;
+        }
+        result += tokens[i];
+    }
+    return result;
+}
+
+std::vector<Monitor> buildMonitorSlots(
+    const std::vector<Monitor>& parsed_monitors,
+    const std::vector<String>& monitor_source_ids,
+    const std::vector<String>& configured_tokens
+) {
+    if (configured_tokens.empty() || parsed_monitors.empty()) {
+        return parsed_monitors;
+    }
+
+    std::map<String, int> token_total;
+    for (const auto& tok : configured_tokens) {
+        token_total[tok]++;
+    }
+
+    std::map<String, int> token_used;
+    std::vector<Monitor> ordered_slots;
+    ordered_slots.reserve(configured_tokens.size());
+
+    for (const auto& tok : configured_tokens) {
+        int occurrence_idx = token_used[tok]++;
+        bool is_fixed_slot = token_total[tok] > 1;
+
+        for (size_t m_idx = 0; m_idx < parsed_monitors.size(); ++m_idx) {
+            if (m_idx < monitor_source_ids.size() && monitor_source_ids[m_idx] == tok) {
+                Monitor slot = parsed_monitors[m_idx];
+                if (is_fixed_slot) {
+                    slot.slot_cycling = false;
+                    slot.slot_fixed_vehicle_idx = occurrence_idx;
+                } else {
+                    slot.slot_cycling = true;
+                    slot.slot_fixed_vehicle_idx = -1;
+                }
+                ordered_slots.push_back(slot);
+            }
+        }
+    }
+
+    return ordered_slots;
+}
+
 TrafficClock::TrafficClock(long ms_perCountdown, long cd_perIterations, long it_perHour)
     : kMillisecondsPerCountdown(ms_perCountdown),
       kCountdownsPerIteration(cd_perIterations),
@@ -179,7 +268,7 @@ void TraficManager::updateScreen() {
     // Dynamic Row adjustment of screen
     const int num_rows_old = screen.GetNumberRows();
     if (trafic_set_size < number_text_lines) {
-        if (trafic_set_size == 1) {
+        if (trafic_set_size == 1 && all_trafic_set[0].slot_cycling) {
             if (all_trafic_set[0].vehicles.size() < number_text_lines) {
                 screen.SetRowCount(all_trafic_set[0].vehicles.size());
             } else {
@@ -239,12 +328,15 @@ void TraficManager::SelectiveReset(const std::vector<Monitor>& currentTraficSubs
 }
 
 void TraficManager::sortTrafic(std::vector<Monitor>& v) {
+    for (const auto& m : v) {
+        if (!m.slot_cycling) {
+            // Preserve user-configured slot order when any fixed-arrival slot is present.
+            return;
+        }
+    }
     std::stable_sort(
         v.begin(), v.end(),
         [](const Monitor& a, const Monitor& b) {
-          if (!a.slot_cycling || !b.slot_cycling) {
-            return false; // keep configured slot order for fixed-arrival rows
-          }
           if (a.vehicles.empty() || b.vehicles.empty()) {
             return !a.vehicles.empty();
           }
@@ -287,8 +379,8 @@ void TraficManager::DrawTraficOnScreen(const std::vector<Monitor>& currentTraffi
             // Check if there's at least one monitor in the subset
             String towards_display;
             String traffic_info_display;
-            if (currentTrafficSubset.size() == 1) {
-                // Only one monitor - display vehicles instead
+            if (currentTrafficSubset.size() == 1 && currentTrafficSubset[0].slot_cycling) {
+                // Only one cycling monitor - display its upcoming vehicles across rows
                 const Monitor& currentMonitor = currentTrafficSubset[0];
                 const auto& vehicles = currentMonitor.vehicles;
                 int vehicle_idx;
@@ -337,13 +429,11 @@ void TraficManager::DrawTraficOnScreen(const std::vector<Monitor>& currentTraffi
                     }
                 }
             } else {
-                size_t monior_idx = i % currentTrafficSubset.size();
-                // dont heve cyrcular arry
-                if (i > currentTrafficSubset.size() - 1 && currentTrafficSubset.size() > 1) {
+                if (i >= currentTrafficSubset.size()) {
                     break;
                 }
 
-                const Monitor& currentMonitor = currentTrafficSubset[monior_idx];
+                const Monitor& currentMonitor = currentTrafficSubset[i];
                 int has_traffic_info = currentMonitor.traffic_info.description.length();
                 if (has_traffic_info){
                     // traffic_info_display = currentMonitor.traffic_info.description;
@@ -351,21 +441,25 @@ void TraficManager::DrawTraficOnScreen(const std::vector<Monitor>& currentTraffi
                 } else {
                     traffic_info_display = currentMonitor.stop;
                 }
+
+                bool has_vehicle_for_slot = false;
                 size_t idx = 0;
                 if (!currentMonitor.vehicles.empty()) {
                     if (!currentMonitor.slot_cycling && currentMonitor.slot_fixed_vehicle_idx >= 0) {
-                        idx = std::min(
-                            static_cast<size_t>(currentMonitor.slot_fixed_vehicle_idx),
-                            currentMonitor.vehicles.size() - 1
-                        );
+                        size_t fixed_idx = static_cast<size_t>(currentMonitor.slot_fixed_vehicle_idx);
+                        if (fixed_idx < currentMonitor.vehicles.size()) {
+                            idx = fixed_idx;
+                            has_vehicle_for_slot = true;
+                        }
                     } else {
                         idx = countdown_idx % currentMonitor.vehicles.size();
+                        has_vehicle_for_slot = true;
                     }
                 }
                 // Set the right text
                 monitor.right_txt = currentMonitor.line;
 
-                if (!currentMonitor.vehicles.empty()) {
+                if (has_vehicle_for_slot) {
                     const Vehicle& vehicle = currentMonitor.vehicles[idx];
                     if (vehicle.countdown <= 0) {
                         if ((millis() / 1000) % 2) {
@@ -384,7 +478,8 @@ void TraficManager::DrawTraficOnScreen(const std::vector<Monitor>& currentTraffi
                     } else {
                         towards_display = vehicle.towards;
                     }
-                  } else {
+                } else {
+                    monitor.left_txt = String("--");
                     accessibility = currentMonitor.is_barrier_free;
                     if (has_traffic_info) {
                         towards_display = currentMonitor.stop + " - " + currentMonitor.towards;
