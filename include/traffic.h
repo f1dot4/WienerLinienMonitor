@@ -51,6 +51,8 @@ struct Monitor {
     bool is_barrier_free;
     struct TrafficInfo traffic_info;  // Line alarm
     std::vector<Vehicle> vehicles;
+    int slot_fixed_vehicle_idx = -1;
+    bool slot_cycling = true;
 
     String GetFullDirection() const {
         return stop + " - " + towards;
@@ -140,5 +142,14 @@ class TraficManager {
 };
 
 Monitor* findMonitor(std::vector<Monitor>& monitors, const String& line_name, const String& stop_name);
+
+std::vector<String> splitCommaTokens(const String& input);
+std::vector<String> uniqueCommaTokens(const String& input);
+String joinTokens(const std::vector<String>& tokens, const char* separator = ",");
+std::vector<Monitor> buildMonitorSlots(
+    const std::vector<Monitor>& parsed_monitors,
+    const std::vector<String>& monitor_source_ids,
+    const std::vector<String>& configured_tokens
+);
 
 #endif//__TRAFFIC_H__

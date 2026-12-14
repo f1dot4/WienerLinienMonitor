@@ -27,6 +27,8 @@ void WLDeparture::task_update(void * pvParameters) {
 
         JsonObject filter_monitors = filter_data["monitors"].add<JsonObject>();
         filter_monitors["locationStop"]["properties"]["title"] = true;
+        filter_monitors["locationStop"]["properties"]["rbl"] = true;
+        filter_monitors["locationStop"]["properties"]["attributes"]["rbl"] = true;
 
         JsonObject filter_lines = filter_monitors["lines"].add<JsonObject>();
         filter_lines["name"] = true;
@@ -50,8 +52,8 @@ void WLDeparture::task_update(void * pvParameters) {
         filter_trafficInfos["description"] = true;
         filter_trafficInfos["relatedLines"] = true;
     }    
-    char url[140] = URL_WIENER_LINIEN; // 11 RBLs reserved
-    const int pos = strlen(url);
+    char url[256] = URL_WIENER_LINIEN;
+    const size_t pos = strlen(url);
     // To switch away from stream parsing if it fails, currently disabled
     bool use_stream_parsing = false;
     while(true) {
@@ -64,17 +66,19 @@ void WLDeparture::task_update(void * pvParameters) {
                 network.release();
                 continue;
             }
-            const String& rbl = config.get_rbl();
-            int rbl_length = rbl.length();
+            String unique_rbl_query = joinTokens(uniqueCommaTokens(config.get_rbl()));
+            size_t rbl_length = unique_rbl_query.length();
             if(!rbl_length){
                 Serial.println(F("Couldn't fetch data - no RBL specified."));
                 network.release();
                 continue;
             }
-            for(int i = pos; i<pos+rbl_length; i++){
-                url[i] = rbl[i-pos];
+            if (pos + rbl_length >= sizeof(url)) {
+                Serial.println(F("Configured RBL list exceeds URL buffer."));
+                network.release();
+                continue;
             }
-            url[pos+rbl_length] = '\0';
+            memcpy(url + pos, unique_rbl_query.c_str(), rbl_length + 1);
             Serial.printf("Fetching: %s\n", url);
 
             // Start the HTTP request, reuse the SSL connection to avaoid failure because of heap fragmentation
@@ -184,41 +188,62 @@ void WLDeparture::fill_monitors_from_json(JsonDocument& root) {
     const JsonArray json_monitors = data["monitors"];
     Serial.printf("Received %d monitor from WinerLinien API\n", json_monitors.size());
     if (!json_monitors.isNull()) {
-        String rbl_filter = config.get_rbl_filter();
-        std::vector<String> filters;
-        if(rbl_filter.length()){
-            int pos = 0, end = rbl_filter.indexOf(",", pos);
-            if(end == -1){
-                filters.push_back(rbl_filter);
-            } else {
-                do {
-                    filters.push_back(rbl_filter.substring(pos, end));
-                    pos = end+1;
-                    end = rbl_filter.indexOf(",", pos);
-                } while(end != -1);
-                //Add the last elment
-                filters.push_back(rbl_filter.substring(pos));
-            }
-        }
+        std::vector<String> filters = splitCommaTokens(config.get_rbl_filter());
+
+        // Fallback list only if the API omits attributes.rbl
+        std::vector<String> sorted_rbls = uniqueCommaTokens(config.get_rbl());
+        std::sort(sorted_rbls.begin(), sorted_rbls.end(), [](const String& a, const String& b) {
+            long na = a.toInt();
+            long nb = b.toInt();
+            if (na != 0 && nb != 0 && na != nb) return na < nb;
+            return a < b;
+        });
+
+        std::vector<String> monitor_rbls;
+        size_t monitor_api_idx = 0;
+
         for (const auto& json_monitor : json_monitors) {
-            const JsonArray json_lines = json_monitor["lines"];
             const JsonObject json_stop = json_monitor["locationStop"]["properties"];
+            String current_rbl = "";
+            if (!json_stop["attributes"]["rbl"].isNull()) {
+                current_rbl = json_stop["attributes"]["rbl"].as<String>();
+            } else if (!json_stop["rbl"].isNull()) {
+                current_rbl = json_stop["rbl"].as<String>();
+            }
+            current_rbl.trim();
+            if (current_rbl.length() == 0 && monitor_api_idx < sorted_rbls.size()) {
+                current_rbl = sorted_rbls[monitor_api_idx];
+            }
+            monitor_api_idx++;
+
+            const JsonArray json_lines = json_monitor["lines"];
             String stop_name = Screen::ConvertGermanToLatin(json_stop["title"].as<String>());
             for (const auto& json_line : json_lines) {
                 String line_name = json_line["name"].as<String>();
                 bool filter_match = filters.empty();
-                for(String filter : filters){
-                    if(filter == line_name) {
+                for (const String& filter : filters) {
+                    if (filter == line_name) {
                         filter_match = true;
                         break;
                     }
                 }
-                if(!filter_match){
+                if (!filter_match) {
                     continue;
                 }
                 String line_towards = fix_json(json_line["towards"].as<String>());
                 bool line_barrierfree = json_line["barrierFree"].as<bool>();
-                Monitor* monitor_p = findMonitor(this->monitors, line_name, stop_name);
+
+                // Merge different directions only within the same RBL, line, and stop.
+                Monitor* monitor_p = nullptr;
+                for (size_t m_idx = 0; m_idx < this->monitors.size(); ++m_idx) {
+                    if (this->monitors[m_idx].line == line_name &&
+                        this->monitors[m_idx].stop == stop_name &&
+                        m_idx < monitor_rbls.size() &&
+                        monitor_rbls[m_idx] == current_rbl) {
+                        monitor_p = &this->monitors[m_idx];
+                        break;
+                    }
+                }
                 Monitor monitor;
                 monitor.line = line_name;
                 monitor.stop = stop_name;
@@ -234,11 +259,10 @@ void WLDeparture::fill_monitors_from_json(JsonDocument& root) {
                         break;
                     }
                 }
-                
+
                 const JsonVariant json_departure = json_line["departures"]["departure"];
                 if (json_departure.is<JsonArray>()) {
                     for (const auto& departure : json_departure.as<JsonArray>()) {
-                        int countdown = -1;
                         const JsonObject departureTime = departure["departureTime"];
                         if (!departureTime.isNull()) {
                             Vehicle vehicle;
@@ -252,14 +276,12 @@ void WLDeparture::fill_monitors_from_json(JsonDocument& root) {
                                 vehicle.is_barrier_free = json_vehicle["barrierFree"].as<bool>();
                                 vehicle.has_folding_ramp = json_vehicle["foldingRamp"].as<bool>();
                             } else {
-                                // take information in upper lavel
                                 vehicle.line = monitor.line;
                                 vehicle.towards = monitor.towards;
                                 vehicle.is_barrier_free = monitor.is_barrier_free;
                                 vehicle.has_folding_ramp = false;
                             }
                             if (monitor_p) {
-                                //Monitor with line name already exists -> different towards
                                 monitor_p->vehicles.push_back(vehicle);
                             } else {
                                 monitor.vehicles.push_back(vehicle);
@@ -267,7 +289,6 @@ void WLDeparture::fill_monitors_from_json(JsonDocument& root) {
                         }
                     }
                     if (monitor_p) {
-                        // sort vehicles by arriving time
                         std::sort(
                             monitor_p->vehicles.begin(), monitor_p->vehicles.end(),
                             [](const Vehicle& a, const Vehicle& b) {
@@ -277,11 +298,23 @@ void WLDeparture::fill_monitors_from_json(JsonDocument& root) {
                     }
                 }
                 if (!monitor_p) {
-                    // New monitor with linename and stop
+                    std::sort(
+                        monitor.vehicles.begin(), monitor.vehicles.end(),
+                        [](const Vehicle& a, const Vehicle& b) {
+                            return a.countdown < b.countdown;
+                        }
+                    );
                     this->monitors.push_back(monitor);
+                    monitor_rbls.push_back(current_rbl);
                 }
             }
         }
+
+        this->monitors = buildMonitorSlots(
+            this->monitors,
+            monitor_rbls,
+            splitCommaTokens(config.get_rbl())
+        );
     }
 }
 

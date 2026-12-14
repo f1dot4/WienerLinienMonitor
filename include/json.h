@@ -29,7 +29,7 @@ namespace ArduinoJson {
         }
 
         // This would be used if you were creating JSON from time_t
-        static void toJson(JsonVariant variant, time_t value) {
+        static void toJson(time_t value, JsonVariant variant) {
             char buf[21];
             struct tm *t = gmtime(&value);
             strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", t);

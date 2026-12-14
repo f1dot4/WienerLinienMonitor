@@ -17,6 +17,7 @@ class OEBBDeparture {
         WebSocketsClient web_socket;
         String station_name;
         String station_id;
+        String station_eva;
         SemaphoreHandle_t internal_mutex;
         TaskHandle_t handle_task_traffic;
         TaskHandle_t notification;
