@@ -51,6 +51,8 @@ struct Monitor {
     bool is_barrier_free;
     struct TrafficInfo traffic_info;  // Line alarm
     std::vector<Vehicle> vehicles;
+    int slot_fixed_vehicle_idx = -1;
+    bool slot_cycling = true;
 
     String GetFullDirection() const {
         return stop + " - " + towards;

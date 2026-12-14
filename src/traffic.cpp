@@ -107,7 +107,7 @@ void TraficManager::createClock() {
     Screen& screen = Screen::getInstance();
     const int& cnt_countdows = NUMBER_COUNTDOWNS;
     double f_size;
-    if (all_trafic_set.size() == 1) {
+    if (all_trafic_set.size() == 1 && all_trafic_set[0].slot_cycling) {
         if (all_trafic_set[0].vehicles.size() > 2*screen.GetNumberRows()) {
             f_size = 2*screen.GetNumberRows();
         } else {
@@ -239,9 +239,15 @@ void TraficManager::SelectiveReset(const std::vector<Monitor>& currentTraficSubs
 }
 
 void TraficManager::sortTrafic(std::vector<Monitor>& v) {
-    std::sort(
+    std::stable_sort(
         v.begin(), v.end(),
         [](const Monitor& a, const Monitor& b) {
+          if (!a.slot_cycling || !b.slot_cycling) {
+            return false; // keep configured slot order for fixed-arrival rows
+          }
+          if (a.vehicles.empty() || b.vehicles.empty()) {
+            return !a.vehicles.empty();
+          }
           return a.vehicles[0].countdown < b.vehicles[0].countdown;
         }
     );
@@ -345,11 +351,16 @@ void TraficManager::DrawTraficOnScreen(const std::vector<Monitor>& currentTraffi
                 } else {
                     traffic_info_display = currentMonitor.stop;
                 }
-                size_t idx = countdown_idx;
-                if (idx > currentMonitor.vehicles.size() - 1) {
-                    // If one monitor has more vehicles than the other, show the last element longer
-                    idx = currentMonitor.vehicles.size() - 1;
-                    // break;
+                size_t idx = 0;
+                if (!currentMonitor.vehicles.empty()) {
+                    if (!currentMonitor.slot_cycling && currentMonitor.slot_fixed_vehicle_idx >= 0) {
+                        idx = std::min(
+                            static_cast<size_t>(currentMonitor.slot_fixed_vehicle_idx),
+                            currentMonitor.vehicles.size() - 1
+                        );
+                    } else {
+                        idx = countdown_idx % currentMonitor.vehicles.size();
+                    }
                 }
                 // Set the right text
                 monitor.right_txt = currentMonitor.line;
@@ -363,7 +374,7 @@ void TraficManager::DrawTraficOnScreen(const std::vector<Monitor>& currentTraffi
                           monitor.left_txt = String("◳");
                         }
                     } else {
-                        monitor.left_txt = GetValidCountdown(currentMonitor.vehicles, idx);
+                        monitor.left_txt = String(vehicle.countdown, DEC);
                     }
                     accessibility = vehicle.is_barrier_free;
                     ramp = vehicle.has_folding_ramp;

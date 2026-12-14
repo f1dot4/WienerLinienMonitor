@@ -496,7 +496,7 @@ void Screen::SetMaxNameTextWidth_px(int px_w) {
 }
 
 void Screen::SetMaxCountdownTextWidth_px(int px_w) {
-    if (px_w > px_max_width_countdown_text) {
+    if (px_w != px_max_width_countdown_text) {
         px_max_width_countdown_text = px_w;
         this->clear();
     }
