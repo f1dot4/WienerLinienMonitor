@@ -45,10 +45,11 @@ private:
     "<b>Filter EVA:</b>";
 
    const static constexpr char* EcoPrompt = 
-      "Select the Power Saving Mode. Can be enabled manually via short click on reset button or automatically via night hours / presence polling."
-      "<br>&nbsp;&nbsp;1=Light [Display Off]"
-      "<br>&nbsp;&nbsp;2=Medium [Disply Off + CPU Limit]"
-      "<br>&nbsp;&nbsp;3=Heavy [Disply Off + CPU Limit + WiFi Off]"
+      "Select the Power Saving Mode. Can be enabled manually via long press on dimming button or automatically via night hours / presence polling."
+      "<br>&nbsp;&nbsp;0=Off [Always Active]"
+      "<br>&nbsp;&nbsp;1=Light [Display Off + 80MHz]"
+      "<br>&nbsp;&nbsp;2=Medium [Display Off + 80MHz + OEBB WS Off]"
+      "<br>&nbsp;&nbsp;3=Heavy [Display Off + 80MHz + WiFi Off]"
       "<br>Example: \"1\".<br><br><b>Power Save Mode:</b>";
 
    const static constexpr char* TimezonePrompt =

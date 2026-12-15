@@ -55,8 +55,6 @@ void WLDeparture::task_update(void * pvParameters) {
     }    
     char url[256] = URL_WIENER_LINIEN;
     const size_t pos = strlen(url);
-    // To switch away from stream parsing if it fails, currently disabled
-    bool use_stream_parsing = false;
     while(true) {
         // 1. SLEEP: Wait indefinitely for the Timer to notify this task
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -79,6 +77,17 @@ void WLDeparture::task_update(void * pvParameters) {
             if(!rbl_length){
                 Serial.println(F("Couldn't fetch data - no RBL specified."));
                 network.release();
+                if (xSemaphoreTake(instance->internal_mutex, portMAX_DELAY) == pdTRUE) {
+                    if (!instance->monitors.empty()) {
+                        instance->monitors.clear();
+                        xSemaphoreGive(instance->internal_mutex);
+                        if (instance->notification != nullptr) {
+                            xTaskNotifyGive(instance->notification);
+                        }
+                    } else {
+                        xSemaphoreGive(instance->internal_mutex);
+                    }
+                }
                 continue;
             }
             if (pos + rbl_length >= sizeof(url)) {
@@ -96,40 +105,20 @@ void WLDeparture::task_update(void * pvParameters) {
             // Check if the request was successful
             if (http_code == HTTP_CODE_OK) {
                 JsonDocument root;
-                // Stream parsing does not always work :/ (very large JSON this fails)
-                DeserializationError error;
-                if(use_stream_parsing){
-                    error = deserializeJson(
-                        root,
-                        https.getStream(),
-                        DeserializationOption::Filter(filter),
-                        DeserializationOption::NestingLimit(16)
-                    );
-                } else {
-                    error = deserializeJson(
-                        root,
-                        https.getString(),
-                        DeserializationOption::Filter(filter),
-                        DeserializationOption::NestingLimit(16)
-                    );
-                }
+                // Stream parsing was disabled because large multi-stop responses fail.
+                DeserializationError error = deserializeJson(
+                    root,
+                    https.getString(),
+                    DeserializationOption::Filter(filter),
+                    DeserializationOption::NestingLimit(16)
+                );
                 if (error) {
                     Serial.printf("JSON parsing error: %S\n", error.c_str());
-                    switch (error.code())
-                    {
-                        case DeserializationError::Code::InvalidInput:
-                            // The first time Stream parsing fails, switch to String
-                            use_stream_parsing = false;
-                            break;
-                        case DeserializationError::Code::NoMemory:
-                            // Not enough memory to parse - restarting
-                            Serial.println(F("Not enough memory to deserialise the json from WienerLinien API"));
-                            delay(ERROR_RESET_DELAY);
-                            ESP.restart();
-                            break;
-                        
-                        default:
-                            break;
+                    if (error.code() == DeserializationError::Code::NoMemory) {
+                        // Not enough memory to parse - restarting
+                        Serial.println(F("Not enough memory to deserialise the json from WienerLinien API"));
+                        delay(ERROR_RESET_DELAY);
+                        ESP.restart();
                     }
                 } else if (xSemaphoreTake(instance->internal_mutex, portMAX_DELAY) == pdTRUE) {
                     instance->monitors.clear();
@@ -358,6 +347,12 @@ void WLDeparture::setup(){
         callback_timer_update(this->handle_timer_update);
         xTimerStart(this->handle_timer_update, 0);
     }    
+}
+
+void WLDeparture::trigger_update() {
+    if (this->handle_task_update != nullptr) {
+        xTaskNotifyGive(this->handle_task_update);
+    }
 }
 
 void WLDeparture::set_notification(TaskHandle_t task){

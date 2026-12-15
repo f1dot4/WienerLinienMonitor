@@ -103,16 +103,16 @@ class Configuration {
         int32_t get_number_lines();
 
         void set_rbl_filter(const String& value);
-        const String& get_rbl_filter();
+        String get_rbl_filter();
 
         void set_rbl(const String& value);
-        const String& get_rbl();
+        String get_rbl();
 
         void set_eva_filter(const String& value);
-        const String& get_eva_filter();
+        String get_eva_filter();
 
         void set_eva(const String& value);
-        const String& get_eva();
+        String get_eva();
 
         void set_eco_mode(EcoMode value);
         void set_eco_mode(int32_t value);

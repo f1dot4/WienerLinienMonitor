@@ -117,7 +117,9 @@ class Screen {
        * @param y The Y-coordinate where the text should be drawn.
        * @param p_font The pointer to the p_font to be used for rendering the text.
        */
-        void DrawTextOnSprite(const String& text, int idx_row, int x, int y, const GFXfont* p_font, int px_max_width) const;
+        void DrawTextOnSprite(const String& text, int idx_row, int x, int y, const GFXfont* p_font, int px_max_width, bool right_align, TFT_eSprite& sprite) const;
+
+        bool ensureSpriteSize(TFT_eSprite& sprite, int w, int h) const;
 
         /**
        * @brief Draws separator lines between rows on the screen.
@@ -221,6 +223,11 @@ class Screen {
         std::vector<std::vector<uint32_t>> scroll_timestamps;
         int px_min_text_sprite;
         mutable std::map<const GFXfont*, int> font_height_cache;
+        mutable TFT_eSprite middle_sprite;
+        mutable TFT_eSprite name_sprite;
+        mutable TFT_eSprite countdown_sprite;
+        mutable TFT_eSprite line_sprite;
+        mutable TFT_eSprite calc_sprite;
 
     public:
         void FullResetScroll();

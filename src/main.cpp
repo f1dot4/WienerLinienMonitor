@@ -15,17 +15,11 @@
 #include "screen.h"
 #include "traffic.h"
 #include "user_button.h"
+#include "web_ui.h"
 #include "wiener_linien.h"
 
 #define DEBUG
 #undef DEBUG
-
-enum class PendingEcoRequest {
-    None = 0,
-    HeavyOn,
-    LightOn,
-    Off
-};
 
 /* Function Declarations */
 void task_data_coordinator(void* pvParameters);
@@ -41,7 +35,6 @@ void action_reconfigure();
 void activate_eco_mode();
 void activate_eco_mode(EcoMode target_mode, EcoModeState target_state);
 void deactivate_eco_mode();
-void register_http_endpoints(WebServer& server);
 
 /* Global Variables */
 ButtonTaskConfig button_1_cfg;
@@ -49,23 +42,6 @@ ButtonTaskConfig button_2_cfg;
 
 WLDeparture wl_departure = WLDeparture();
 OEBBDeparture oebb_departure = OEBBDeparture();
-
-portMUX_TYPE pending_eco_mux = portMUX_INITIALIZER_UNLOCKED;
-volatile PendingEcoRequest pending_eco_request = PendingEcoRequest::None;
-
-void set_pending_eco_request(PendingEcoRequest req) {
-    portENTER_CRITICAL(&pending_eco_mux);
-    pending_eco_request = req;
-    portEXIT_CRITICAL(&pending_eco_mux);
-}
-
-PendingEcoRequest take_pending_eco_request() {
-    portENTER_CRITICAL(&pending_eco_mux);
-    PendingEcoRequest req = pending_eco_request;
-    pending_eco_request = PendingEcoRequest::None;
-    portEXIT_CRITICAL(&pending_eco_mux);
-    return req;
-}
 
 /* Task Functions */
 
@@ -101,7 +77,10 @@ void task_data_coordinator(void* pvParameters) {
             if(traffic_manager.acquire() == pdTRUE){
                 if (no_data_counter){
                     if(no_data_counter >= 3 && !pm.is_eco_active()){
-                        pm.get_tft().fillScreen(COLOR_BG);
+                        if (Screen::getInstance().acquire() == pdTRUE) {
+                            pm.get_tft().fillScreen(COLOR_BG);
+                            Screen::getInstance().release();
+                        }
                         pm.backlight_on(config.get_brightness());
                     }
                     no_data_counter = 0;
@@ -114,7 +93,10 @@ void task_data_coordinator(void* pvParameters) {
             no_data_counter += 1;
             if(no_data_counter == 3){
                 if(traffic_manager.acquire() == pdTRUE){
-                    pm.get_tft().fillScreen(COLOR_BG);
+                    if (Screen::getInstance().acquire() == pdTRUE) {
+                        pm.get_tft().fillScreen(COLOR_BG);
+                        Screen::getInstance().release();
+                    }
                     traffic_manager.update(combined_data);
                     traffic_manager.release();
                     if (!pm.is_eco_active()){
@@ -168,15 +150,30 @@ void task_eco_supervisor(void* pvParameters) {
 
         pm.handle_http_client();
 
-        PendingEcoRequest req = take_pending_eco_request();
-        if (req != PendingEcoRequest::None) {
+        PendingControlActions pending = take_pending_control_actions();
+        if (pending.reboot) {
+            vTaskDelay(pdMS_TO_TICKS(150));
+            ESP.restart();
+        }
+        if (pending.reload_tz) {
+            apply_timezone(config.get_timezone());
+        }
+        if (pending.reload_wl) {
+            wl_departure.trigger_update();
+        }
+        if (pending.reload_oebb) {
+            oebb_departure.reload();
+        }
+        if (pending.eco != PendingEcoRequest::None) {
             // Allow HTTP 200 response to flush before tearing down Wi-Fi in ECO_HEAVY.
             vTaskDelay(pdMS_TO_TICKS(100));
-            if (req == PendingEcoRequest::HeavyOn) {
-                activate_eco_mode(ECO_HEAVY, ECO_AUTOMATIC_ON);
-            } else if (req == PendingEcoRequest::LightOn) {
-                activate_eco_mode(ECO_LIGHT, ECO_AUTOMATIC_ON);
-            } else if (req == PendingEcoRequest::Off) {
+            if (pending.eco == PendingEcoRequest::HeavyOn) {
+                activate_eco_mode(ECO_HEAVY, pending.eco_state);
+            } else if (pending.eco == PendingEcoRequest::MediumOn) {
+                activate_eco_mode(ECO_MEDIUM, pending.eco_state);
+            } else if (pending.eco == PendingEcoRequest::LightOn) {
+                activate_eco_mode(ECO_LIGHT, pending.eco_state);
+            } else if (pending.eco == PendingEcoRequest::Off) {
                 deactivate_eco_mode();
             }
             last_eval_ms = millis();
@@ -295,80 +292,6 @@ void task_eco_supervisor(void* pvParameters) {
     }
 }
 
-/* HTTP Route Handlers */
-
-void register_http_endpoints(WebServer& server) {
-    auto handle_poll_check = [&server]() {
-        Configuration& config = Configuration::getInstance();
-        String url = server.hasArg("url") ? server.arg("url") : config.get_poll_url();
-        String token = server.hasArg("token") ? server.arg("token") : config.get_poll_token();
-        url.trim();
-        token.trim();
-
-        JsonDocument doc;
-        if (url.isEmpty()) {
-            doc["ok"] = false;
-            doc["http_code"] = 0;
-            doc["state"] = "";
-            doc["detail"] = "No polling URL provided";
-            String payload;
-            serializeJson(doc, payload);
-            server.send(400, "application/json", payload);
-            return;
-        }
-
-        PollResult res = poll_presence_url(url, token);
-        doc["ok"] = res.ok;
-        doc["http_code"] = res.http_code;
-        doc["state"] = res.state_text;
-        doc["detail"] = res.detail;
-
-        String payload;
-        serializeJson(doc, payload);
-        server.send(200, "application/json", payload);
-    };
-
-    server.on("/api/poll-check", HTTP_POST, handle_poll_check);
-    server.on("/api/poll-check", HTTP_GET, handle_poll_check);
-
-    auto handle_tz_check = [&server]() {
-        Configuration& config = Configuration::getInstance();
-        String tz = server.hasArg("tz") ? server.arg("tz") : config.get_timezone();
-        TzCheckResult res = validate_posix_tz(tz, config);
-
-        JsonDocument doc;
-        doc["ok"] = res.valid;
-        doc["detail"] = res.detail;
-
-        String payload;
-        serializeJson(doc, payload);
-        server.send(res.valid ? 200 : 400, "application/json", payload);
-    };
-    server.on("/api/tz-check", HTTP_POST, handle_tz_check);
-    server.on("/api/tz-check", HTTP_GET, handle_tz_check);
-
-    auto handle_eco_heavy_on = [&server]() {
-        set_pending_eco_request(PendingEcoRequest::HeavyOn);
-        server.send(200, "application/json", "{\"status\":\"ok\",\"mode\":\"heavy\",\"active\":true}");
-    };
-    server.on("/eco_heavy/on", HTTP_POST, handle_eco_heavy_on);
-    server.on("/eco_heavy/on", HTTP_GET, handle_eco_heavy_on);
-
-    auto handle_eco_light_on = [&server]() {
-        set_pending_eco_request(PendingEcoRequest::LightOn);
-        server.send(200, "application/json", "{\"status\":\"ok\",\"mode\":\"light\",\"active\":true}");
-    };
-    server.on("/eco_light/on", HTTP_POST, handle_eco_light_on);
-    server.on("/eco_light/on", HTTP_GET, handle_eco_light_on);
-
-    auto handle_eco_light_off = [&server]() {
-        set_pending_eco_request(PendingEcoRequest::Off);
-        server.send(200, "application/json", "{\"status\":\"ok\",\"active\":false}");
-    };
-    server.on("/eco_light/off", HTTP_POST, handle_eco_light_off);
-    server.on("/eco_light/off", HTTP_GET, handle_eco_light_off);
-}
-
 /* Button Action Callbacks */
 
 void action_reset(unsigned long time_pressed){
@@ -388,13 +311,17 @@ void action_dim(){
     PowerManager& pm = PowerManager::getInstance();
     Configuration& config = Configuration::getInstance();
     double brightness = config.get_brightness();
-    if (25.0 < brightness && brightness <= 100.0) {
-        brightness -= 25.0;
-        config.set_brightness(brightness);
-        pm.backlight_dim(brightness, 300);
-    } else if (brightness == 25.0 || brightness == 0.0) {
+    if (brightness > 75.0) {
+        brightness = 75.0;
+    } else if (brightness > 50.0) {
+        brightness = 50.0;
+    } else if (brightness > 25.0) {
+        brightness = 25.0;
+    } else {
         brightness = 100.0;
-        config.set_brightness(brightness);
+    }
+    config.set_brightness(brightness);
+    if (!pm.is_eco_active()) {
         pm.backlight_dim(brightness, 300);
     }
 }
@@ -407,12 +334,10 @@ void action_eco_mode(unsigned long time_pressed){
             switch (config.get_eco_mode_state())
             {
                 case ECO_OFF:
-                    config.set_brightness(0.0);
                     activate_eco_mode();
                     break;
                 case ECO_ON:
                 case ECO_AUTOMATIC_ON:
-                    config.set_brightness(100.0);
                     deactivate_eco_mode();
                     break;
                 default:
@@ -513,6 +438,7 @@ void setup() {
     TraficManager& tm = TraficManager::getInstance();
     // Initialize Serial communication
     Serial.begin(115200);
+    get_tz_mutex();
 
     // Check if PSRAM is available
     esp_chip_info_t chip_info;
@@ -560,7 +486,7 @@ void setup() {
     }
 
     // Register custom HTTP routes for both WiFiManager portal and runtime WebServer.
-    pm.register_http_routes(register_http_endpoints);
+    pm.register_http_routes(register_web_ui_routes);
 
     // Enter Power Manager Setup (Configure WiFi, RBL, EVA, ECO, etc.)
     pm.setup();

@@ -6,6 +6,7 @@
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -15,12 +16,29 @@ namespace {
 
 SemaphoreHandle_t g_tz_mutex = nullptr;
 
+} // namespace
+
 SemaphoreHandle_t get_tz_mutex() {
     if (g_tz_mutex == nullptr) {
         g_tz_mutex = xSemaphoreCreateMutex();
     }
     return g_tz_mutex;
 }
+
+ScopedTzLock::ScopedTzLock() : locked_(false) {
+    SemaphoreHandle_t mtx = get_tz_mutex();
+    if (mtx && xSemaphoreTake(mtx, portMAX_DELAY) == pdTRUE) {
+        locked_ = true;
+    }
+}
+
+ScopedTzLock::~ScopedTzLock() {
+    if (locked_ && g_tz_mutex != nullptr) {
+        xSemaphoreGive(g_tz_mutex);
+    }
+}
+
+namespace {
 
 bool parse_hhmm(const String& part, int& out_minutes) {
     String trimmed = part;
@@ -308,6 +326,7 @@ bool get_current_local_time(struct tm& out_tm) {
 }
 
 TzCheckResult validate_posix_tz(const String& tz, Configuration& cfg) {
+    (void)cfg;
     String trimmed = tz;
     trimmed.trim();
 
@@ -319,33 +338,35 @@ TzCheckResult validate_posix_tz(const String& tz, Configuration& cfg) {
     }
 
     String test_tz = trimmed.isEmpty() ? String("UTC0") : trimmed;
-    String saved_tz = cfg.get_timezone();
-    saved_tz.trim();
-    if (saved_tz.isEmpty()) {
-        saved_tz = "UTC0";
-    }
-
     String time_preview = "NTP not synced yet";
-    SemaphoreHandle_t mtx = get_tz_mutex();
-    if (mtx) xSemaphoreTake(mtx, portMAX_DELAY);
 
-    setenv("TZ", test_tz.c_str(), 1);
-    tzset();
+    {
+        ScopedTzLock tz_lock;
 
-    time_t now = time(nullptr);
-    if (now >= 1609459200) {
-        struct tm tm_preview;
-        if (localtime_r(&now, &tm_preview) != nullptr) {
-            char buf[32];
-            strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S %Z", &tm_preview);
-            time_preview = String(buf);
+        const char* prev_tz_env = getenv("TZ");
+        char* saved_tz = (prev_tz_env != nullptr) ? strdup(prev_tz_env) : nullptr;
+
+        setenv("TZ", test_tz.c_str(), 1);
+        tzset();
+
+        time_t now = time(nullptr);
+        if (now >= 1609459200) {
+            struct tm tm_preview;
+            if (localtime_r(&now, &tm_preview) != nullptr) {
+                char buf[32];
+                strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S %Z", &tm_preview);
+                time_preview = String(buf);
+            }
         }
+
+        if (saved_tz != nullptr) {
+            setenv("TZ", saved_tz, 1);
+            free(saved_tz);
+        } else {
+            unsetenv("TZ");
+        }
+        tzset();
     }
-
-    setenv("TZ", saved_tz.c_str(), 1);
-    tzset();
-
-    if (mtx) xSemaphoreGive(mtx);
 
     if (trimmed.isEmpty()) {
         return TzCheckResult{true, "Valid (blank = UTC0) -> " + time_preview};

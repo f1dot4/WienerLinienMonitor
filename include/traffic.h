@@ -120,6 +120,8 @@ class TraficManager {
 
         bool has_data();
 
+        std::vector<Monitor> get_snapshot();
+
         void update(const std::vector<Monitor>& vec);
 
         void updateScreen();

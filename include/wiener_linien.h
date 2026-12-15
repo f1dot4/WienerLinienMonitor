@@ -31,6 +31,8 @@ class WLDeparture {
 
         void setup();
 
+        void trigger_update();
+
         void set_notification(TaskHandle_t task);
 
         void get_latest_snapshot(std::vector<Monitor>& data);

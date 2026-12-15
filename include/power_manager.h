@@ -34,7 +34,7 @@ class PowerManager {
         std::unique_ptr<WebServer> http_server;
         SemaphoreHandle_t http_mutex;
         SemaphoreHandle_t eco_mutex;
-        std::function<void(WebServer&)> http_route_registrar;
+        std::function<void(WebServer&, bool)> http_route_registrar;
         TFT_eSPI _tft = TFT_eSPI();
         TaskHandle_t task_screen;
         TaskHandle_t task_reconfigure;
@@ -73,7 +73,7 @@ class PowerManager {
 
         void setup();
 
-        void register_http_routes(std::function<void(WebServer&)> registrar);
+        void register_http_routes(std::function<void(WebServer&, bool)> registrar);
 
         void start_http_server();
 

@@ -117,7 +117,7 @@ TrafficClock::TrafficClock(long ms_perCountdown, long cd_perIterations, long it_
 }
 
 unsigned long TrafficClock::Milliseconds() const {
-    return millis();
+    return millis() - start_time_;
 }
 
 long TrafficClock::GetTotalCountdown() const {
@@ -208,6 +208,7 @@ void TraficManager::createClock() {
     double f_sceen_cells = static_cast<double>(screen.GetNumberRows());
 
     long iterations_cnt = static_cast<long>(ceil(f_size / f_sceen_cells));
+    if (iterations_cnt < 1) iterations_cnt = 1;
 
     long iteration_ms = DATA_UPDATE_DELAY / iterations_cnt;
     long countdown_ms = iteration_ms / cnt_countdows;
@@ -233,6 +234,15 @@ bool TraficManager::has_data() {
   return !all_trafic_set.empty();
 }
 
+std::vector<Monitor> TraficManager::get_snapshot() {
+    std::vector<Monitor> snapshot;
+    if (this->acquire() == pdTRUE) {
+        snapshot = this->all_trafic_set;
+        this->release();
+    }
+    return snapshot;
+}
+
 // Block 1: Update Traffic Data
 void TraficManager::update(const std::vector<Monitor>& vec) {
     Screen& screen = Screen::getInstance();
@@ -245,7 +255,6 @@ void TraficManager::update(const std::vector<Monitor>& vec) {
     }
     if (hasClock()) {
         const int trafic_set_size = static_cast<int>(vec.size());
-        if (hasClock()) p_trafic_clock->Reset();
 
         int rows_in_screen_cnt = std::min(screen.GetNumberRows(), trafic_set_size);
         auto currentTraficSubset = cyclicSubset(all_trafic_set, rows_in_screen_cnt, shift_cnt);
@@ -270,7 +279,7 @@ void TraficManager::updateScreen() {
     // Dynamic Row adjustment of screen
     const int num_rows_old = screen.GetNumberRows();
     if (trafic_set_size < number_text_lines) {
-        if (trafic_set_size == 1 && all_trafic_set[0].slot_cycling) {
+        if (trafic_set_size == 1 && all_trafic_set[0].slot_cycling && !all_trafic_set[0].vehicles.empty()) {
             if (all_trafic_set[0].vehicles.size() < number_text_lines) {
                 screen.SetRowCount(all_trafic_set[0].vehicles.size());
             } else {

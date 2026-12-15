@@ -55,6 +55,24 @@ bool has_any_night_hours(Configuration& cfg);
 bool is_in_night_hours(const struct tm& now_tm, Configuration& cfg);
 
 /**
+ * @brief Return (lazily creating) the global TZ mutex.
+ */
+SemaphoreHandle_t get_tz_mutex();
+
+/**
+ * @brief RAII guard serializing access to the global TZ environment variable.
+ */
+class ScopedTzLock {
+    public:
+        ScopedTzLock();
+        ~ScopedTzLock();
+        ScopedTzLock(const ScopedTzLock&) = delete;
+        ScopedTzLock& operator=(const ScopedTzLock&) = delete;
+    private:
+        bool locked_;
+};
+
+/**
  * @brief Non-blocking wrapper around system local time via getLocalTime / time().
  *        Returns false if NTP time has not yet synced.
  */

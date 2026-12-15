@@ -1,6 +1,7 @@
 #include "config.h"
 #include "network_manager.h"
 #include "oebb.h"
+#include "power_manager.h"
 #include "screen.h"
 
 void OEBBDeparture::handle_deserialisation_error(DeserializationError& error) {
@@ -31,8 +32,11 @@ void OEBBDeparture::task_traffic(void *pvParameters) {
     NetworkManager& network = NetworkManager::getInstance();
     while(true) {
         if (instance->web_socket.isConnected()) {
-            // If connected, loop is lightweight (just keep-alive)
-            instance->web_socket.loop();
+            // close() suspends this task only between loop frames.
+            if (network.acquire() == pdTRUE) {
+                instance->web_socket.loop();
+                network.release();
+            }
         } else if (network.acquire() == pdTRUE) {
             // If disconnected, loop() implies a heavy Reconnect Handshake!
             instance->web_socket.loop();
@@ -172,11 +176,10 @@ void OEBBDeparture::get_station() {
 void OEBBDeparture::fill_monitors_from_json(JsonDocument& root) {
     if (root["params"].isNull()) return;
     Configuration& config = Configuration::getInstance();
-    struct tm today;
-    if(!getLocalTime(&today)){
-        Serial.print("Couldn't get the correct time.");
+    time_t now = time(nullptr);
+    if (now < 1609459200) {
+        Serial.println(F("Couldn't get the correct time."));
     }
-    time_t now = mktime(&today);
     const JsonObject data = root["params"]["data"];
     const JsonArray departures = data["departures"];
     const JsonArray notices = data["specialNotices"];
@@ -320,6 +323,27 @@ void OEBBDeparture::close() {
         }
         network.release();
     }
+}
+
+void OEBBDeparture::reload() {
+    PowerManager& pm = PowerManager::getInstance();
+    pm.eco_acquire();
+    this->close();
+    if (xSemaphoreTake(this->internal_mutex, portMAX_DELAY) == pdTRUE) {
+        this->monitors.clear();
+        this->station_name.clear();
+        this->station_id.clear();
+        this->station_eva.clear();
+        xSemaphoreGive(this->internal_mutex);
+    }
+    if (this->notification != nullptr) {
+        xTaskNotifyGive(this->notification);
+    }
+    if (Configuration::getInstance().get_eva().length() > 0 &&
+        !pm.is_eco_active()) {
+        this->setup();
+    }
+    pm.eco_release();
 }
 
 bool OEBBDeparture::is_connected() {

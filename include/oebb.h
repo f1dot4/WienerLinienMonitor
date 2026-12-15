@@ -40,6 +40,8 @@ class OEBBDeparture {
 
         void close();
 
+        void reload();
+
         bool is_connected();
 
         void set_notification(TaskHandle_t task);
