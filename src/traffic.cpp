@@ -8,7 +8,7 @@ TraficManager& TraficManager::getInstance() {
 }
 
 TraficManager::TraficManager(): shift_cnt(0), countdown_idx(0), p_trafic_clock(nullptr) {
-    this->internal_mutex = xSemaphoreCreateMutex();
+    this->internal_mutex = xSemaphoreCreateRecursiveMutex();
 }
 
 Monitor* findMonitor(std::vector<Monitor>& monitors, const String& line_name, const String& stop_name) {
@@ -220,11 +220,13 @@ void TraficManager::createClock() {
 }
 
 BaseType_t TraficManager::acquire(){
-    return xSemaphoreTake(this->internal_mutex, portMAX_DELAY);
+    return xSemaphoreTakeRecursive(this->internal_mutex, portMAX_DELAY);
 }
 
 void TraficManager::release(){
-    xSemaphoreGive(this->internal_mutex);
+    if (this->internal_mutex != NULL) {
+        xSemaphoreGiveRecursive(this->internal_mutex);
+    }
 }
 
 bool TraficManager::has_data() {

@@ -304,11 +304,21 @@ void OEBBDeparture::setup() {
 }
 
 void OEBBDeparture::close() {
-    if (this->web_socket.isConnected()) {
-        this->web_socket.disconnect();
-    }
-    if(this->handle_task_traffic != nullptr){
-        vTaskSuspend(this->handle_task_traffic);
+    NetworkManager& network = NetworkManager::getInstance();
+    if (network.acquire() == pdTRUE) {
+        if (xSemaphoreTake(this->internal_mutex, portMAX_DELAY) == pdTRUE) {
+            // Suspend WS_Task while holding NetworkManager and internal_mutex so it cannot
+            // be paused mid-lock, then disconnect the WebSocket cleanly.
+            if (this->handle_task_traffic != nullptr &&
+                eTaskGetState(this->handle_task_traffic) != eSuspended) {
+                vTaskSuspend(this->handle_task_traffic);
+            }
+            if (this->web_socket.isConnected()) {
+                this->web_socket.disconnect();
+            }
+            xSemaphoreGive(this->internal_mutex);
+        }
+        network.release();
     }
 }
 

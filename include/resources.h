@@ -45,11 +45,33 @@ private:
     "<b>Filter EVA:</b>";
 
    const static constexpr char* EcoPrompt = 
-      "Select the Power Saving Mode. Can be enabled manually via short click on reset button or automatically if no data is received for 5 minutes (a stop with no nightline)."
+      "Select the Power Saving Mode. Can be enabled manually via short click on reset button or automatically via night hours / presence polling."
       "<br>&nbsp;&nbsp;1=Light [Display Off]"
       "<br>&nbsp;&nbsp;2=Medium [Disply Off + CPU Limit]"
       "<br>&nbsp;&nbsp;3=Heavy [Disply Off + CPU Limit + WiFi Off]"
       "<br>Example: \"1\".<br><br><b>Power Save Mode:</b>";
+
+   const static constexpr char* TimezonePrompt =
+      "<i>Optional.</i> POSIX Timezone string for local night hours (blank = UTC)."
+      "<br>Example (Vienna): \"CET-1CEST,M3.5.0,M10.5.0/3\"."
+      "<br><br><b>Timezone (TZ):</b>";
+
+   const static constexpr char* NightHeaderHtml =
+      "<b>ECO Night Hours (per day, HH:MM-HH:MM, blank = disabled)</b>"
+      "<br>Supports midnight spill-over (e.g. \"23:00-06:00\").";
+
+   const static constexpr char* PollUrlPrompt =
+      "<i>Optional.</i> Presence Polling URL returning \"on\"/\"off\" or JSON {\"state\":\"on\"|\"off\"} (blank = disabled)."
+      "<br>Example: \"http://homeassistant.local:8123/api/states/binary_sensor.globalpresence\"."
+      "<br><br><b>Polling URL:</b>";
+
+   const static constexpr char* PollTokenPrompt =
+      "<i>Optional.</i> Bearer Token sent as Authorization header when polling URL."
+      "<br><br><b>Bearer Token:</b>";
+
+   const static constexpr char* PollIntervalPrompt =
+      "Polling interval in seconds (0 = disabled, min 10s when enabled, default 60)."
+      "<br><br><b>Poll Interval (s):</b>";
 
   public:
   /**
@@ -76,7 +98,19 @@ private:
    
    static String GetPowerModePrompt();
 
-   /**
+   static String GetTimezonePrompt();
+
+   static String GetNightHeaderHtml();
+
+   static String GetNightDayPrompt(const char* day_label);
+
+   static String GetPollUrlPrompt();
+
+   static String GetPollTokenPrompt();
+
+   static String GetPollIntervalPrompt();
+
+  /**
      * @brief Get the prompt for specifying the number of lines to show.
      * @param min The minimum number of lines.
      * @param max The maximum number of lines.

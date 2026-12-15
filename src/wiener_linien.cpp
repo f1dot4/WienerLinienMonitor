@@ -1,5 +1,6 @@
 #include "config.h"
 #include "network_manager.h"
+#include "power_manager.h"
 #include "screen.h"
 #include "wiener_linien.h"
 
@@ -59,7 +60,14 @@ void WLDeparture::task_update(void * pvParameters) {
     while(true) {
         // 1. SLEEP: Wait indefinitely for the Timer to notify this task
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        if (PowerManager::getInstance().is_eco_active()) {
+            continue;
+        }
         if(network.acquire() == pdTRUE) {
+            if (PowerManager::getInstance().is_eco_active()) {
+                network.release();
+                continue;
+            }
             HTTPClient https;
             if (WiFi.status() != WL_CONNECTED) {
                 Serial.println(F("Couldn't fetch data - WiFi not connected."));

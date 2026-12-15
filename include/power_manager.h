@@ -1,9 +1,14 @@
 #ifndef __POWER_MANAGER_H__
 #define __POWER_MANAGER_H__
 
+#include <functional>
+#include <memory>
+#include <WebServer.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
 #include <TFT_eSPI.h>  // by Bodmer 2.5.43, user config 206
+
+#include "config.h"
 
 #define DEFAULT_DURATION 300
 #define DEFAULT_PWM_FREQUENCY 5000
@@ -16,28 +21,40 @@
 #define PARAM_ID_EVA "eva"
 #define PARAM_ID_FILTER_EVA "filter_eva"
 #define PARAM_ID_COUNT "lines_count"
+#define PARAM_ID_TZ "tz"
+#define PARAM_ID_NIGHT_PREFIX "night_"
+#define PARAM_ID_POLL_URL "poll_url"
+#define PARAM_ID_POLL_TOKEN "poll_token"
+#define PARAM_ID_POLL_INTERVAL "poll_interval"
 
 extern void task_screen_update(void* pvParameters);
 class PowerManager {
     private:
         WiFiManager wifi_manager;
+        std::unique_ptr<WebServer> http_server;
+        SemaphoreHandle_t http_mutex;
+        SemaphoreHandle_t eco_mutex;
+        std::function<void(WebServer&)> http_route_registrar;
         TFT_eSPI _tft = TFT_eSPI();
         TaskHandle_t task_screen;
         TaskHandle_t task_reconfigure;
         int bl_pwm_channel;
         bool use_bl_pwm;
-        bool _is_portal_active;
-        
+        volatile bool _is_portal_active;
+        volatile bool _is_portal_session;
+
         void backlight_fade_in(int target_level = DEFAULT_MAX_LEVEL, int duration = DEFAULT_DURATION);
-        
+
         void backlight_fade_out(int target_level = 0, int duration = DEFAULT_DURATION);
 
         void configure_wifi_manager();
 
+        void refresh_wifi_manager_parameters();
+
         void save_wfi_manager_parameters(WiFiManager& wifi_manager);
 
         explicit PowerManager();
-        
+
         void setup_backlight_pwm();
 
         static void task_config_portal(void *pvParameters);
@@ -56,6 +73,14 @@ class PowerManager {
 
         void setup();
 
+        void register_http_routes(std::function<void(WebServer&)> registrar);
+
+        void start_http_server();
+
+        void stop_http_server();
+
+        void handle_http_client();
+
         BaseType_t screen_acquire();
 
         void screen_release();
@@ -63,6 +88,10 @@ class PowerManager {
         BaseType_t network_acquire();
 
         void network_release();
+
+        BaseType_t eco_acquire();
+
+        void eco_release();
 
         void reconfigure();
 
@@ -109,6 +138,8 @@ class PowerManager {
         bool is_eco_active();
 
         void eco_mode_on();
+
+        void eco_mode_on(EcoMode mode);
 
         void eco_mode_off();
 };
