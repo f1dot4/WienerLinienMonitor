@@ -2,12 +2,19 @@
 #define __CFG_H__
 
 #include <Preferences.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 #define TEXT_ROWS_PER_MONITOR 2
 
 #define DEFAULT_NUMBER_LINES (2)
 #define LIMIT_MIN_NUMBER_LINES (1)
 #define LIMIT_MAX_NUMBER_LINES (3)
+
+#define DEFAULT_POLL_INTERVAL_SEC (60)
+#define MIN_POLL_INTERVAL_SEC (10)
+#define MAX_POLL_INTERVAL_SEC (86400)
+#define NIGHT_DAY_COUNT (7)
 
 #define PREF_NUM_LINES ("SCREEN_LINES")
 #define PREF_RBL_FILTER ("RBL_FILTER")
@@ -16,7 +23,12 @@
 #define PREF_EVA ("EVA_NR")
 #define PREF_ECO_MODE ("ECO_MODE")
 #define PREF_ECO_STATE ("ECO_STATE")
+#define PREF_ACTIVE_ECO ("ACT_ECO")
 #define PREF_BRIGHTNESS ("BRIGHTNESS")
+#define PREF_TZ ("TZ_STR")
+#define PREF_POLL_URL ("POLL_URL")
+#define PREF_POLL_TOKEN ("POLL_TOKEN")
+#define PREF_POLL_INTERVAL ("POLL_INTVL")
 
 #define NS_SETTINGS ("Settings")
 
@@ -49,6 +61,7 @@ enum EcoModeState {
 class Configuration {
     private:
         Preferences db;
+        SemaphoreHandle_t lock;
         int32_t ram_number_lines;
         /* Wiener Linien Configuration */
         String ram_rbl_filter;
@@ -58,10 +71,19 @@ class Configuration {
         String ram_eva;
         /* Power Mode Configuration */
         EcoMode ram_eco_mode;
+        EcoMode ram_active_eco_mode;
         EcoModeState ram_eco_state;
         double ram_brightness;
+        /* Generic ECO Schedule & Presence Polling Configuration */
+        String ram_timezone;
+        String ram_night_hours[NIGHT_DAY_COUNT]; // Indexed by tm_wday: 0=Sun..6=Sat
+        String ram_poll_url;
+        String ram_poll_token;
+        int32_t ram_poll_interval_sec;
 
         static int32_t verify_number_lines(int32_t count);
+        static int32_t verify_poll_interval(int32_t seconds);
+        static String night_pref_key(int wday);
 
         explicit Configuration();
     public:
@@ -71,7 +93,6 @@ class Configuration {
         Configuration(const Configuration&) = delete;
         void operator=(const Configuration&) = delete;
 
-        
         void load();
         void clear();
 
@@ -97,12 +118,30 @@ class Configuration {
         void set_eco_mode(int32_t value);
         EcoMode get_eco_mode();
 
+        void set_active_eco_mode(EcoMode value);
+        EcoMode get_active_eco_mode();
+
         void set_eco_mode_state(EcoModeState value);
         void set_eco_mode_state(int32_t value);
         EcoModeState get_eco_mode_state();
 
         void set_brightness(double value);
         double get_brightness();
+
+        void set_timezone(const String& value);
+        String get_timezone();
+
+        void set_night_hours(int wday, const String& value);
+        String get_night_hours(int wday);
+
+        void set_poll_url(const String& value);
+        String get_poll_url();
+
+        void set_poll_token(const String& value);
+        String get_poll_token();
+
+        void set_poll_interval_sec(int32_t seconds);
+        int32_t get_poll_interval_sec();
 };
 
 #endif // __CFG_H__

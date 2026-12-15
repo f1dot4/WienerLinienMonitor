@@ -96,16 +96,16 @@ Screen::Screen(TFT_eSPI& tft, int cnt_rows)
   px_margin(8),
   px_min_text_sprite(std::numeric_limits<int>::max()) {
     SetRowCount(cnt_rows);
-    this->internal_mutex = xSemaphoreCreateMutex();
+    this->internal_mutex = xSemaphoreCreateRecursiveMutex();
 }
 
 BaseType_t Screen::acquire() {
-    return xSemaphoreTake(this->internal_mutex, portMAX_DELAY);
+    return xSemaphoreTakeRecursive(this->internal_mutex, portMAX_DELAY);
 }
 
 void Screen::release() {
     if (this->internal_mutex != NULL) {
-        xSemaphoreGive(this->internal_mutex);
+        xSemaphoreGiveRecursive(this->internal_mutex);
     }
 }
 

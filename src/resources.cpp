@@ -24,6 +24,30 @@ String StringDatabase::GetPowerModePrompt() {
   return String(EcoPrompt);
 }
 
+String StringDatabase::GetTimezonePrompt() {
+  return String(TimezonePrompt);
+}
+
+String StringDatabase::GetNightHeaderHtml() {
+  return String(NightHeaderHtml);
+}
+
+String StringDatabase::GetNightDayPrompt(const char* day_label) {
+  return String("<b>") + day_label + " Night Hours:</b>";
+}
+
+String StringDatabase::GetPollUrlPrompt() {
+  return String(PollUrlPrompt);
+}
+
+String StringDatabase::GetPollTokenPrompt() {
+  return String(PollTokenPrompt);
+}
+
+String StringDatabase::GetPollIntervalPrompt() {
+  return String(PollIntervalPrompt);
+}
+
 String StringDatabase::GetLineCountPrompt(int min, int max, int def) {
   String range = StringDatabase::GetFormatRange(min, max);
   String result =
