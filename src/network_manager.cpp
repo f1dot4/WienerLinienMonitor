@@ -8,15 +8,18 @@ NetworkManager& NetworkManager::getInstance() {
 }
 
 NetworkManager::NetworkManager() {
-    this->internal_mutex = xSemaphoreCreateMutex();
+    this->internal_mutex = xSemaphoreCreateRecursiveMutex();
 }
 
 BaseType_t NetworkManager::acquire() {
-    return xSemaphoreTake(this->internal_mutex, portMAX_DELAY);
+    if (this->internal_mutex == NULL) {
+        return pdFALSE;
+    }
+    return xSemaphoreTakeRecursive(this->internal_mutex, portMAX_DELAY);
 }
 
 void NetworkManager::release() {
     if (this->internal_mutex != NULL) {
-        xSemaphoreGive(this->internal_mutex);
+        xSemaphoreGiveRecursive(this->internal_mutex);
     }
 }

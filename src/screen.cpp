@@ -94,7 +94,12 @@ Screen::Screen(TFT_eSPI& tft, int cnt_rows)
   px_margin_lines(2),
   number_text_lines(TEXT_ROWS_PER_MONITOR),
   px_margin(8),
-  px_min_text_sprite(std::numeric_limits<int>::max()) {
+  px_min_text_sprite(std::numeric_limits<int>::max()),
+  middle_sprite(&tft),
+  name_sprite(&tft),
+  countdown_sprite(&tft),
+  line_sprite(&tft),
+  calc_sprite(&tft) {
     SetRowCount(cnt_rows);
     this->internal_mutex = xSemaphoreCreateRecursiveMutex();
 }
@@ -110,6 +115,9 @@ void Screen::release() {
 }
 
 void Screen::SetRowCount(int num_rows){
+    if (num_rows <= 0) {
+        num_rows = 1;
+    }
     if (cnt_rows != num_rows){
         clear();
         cnt_rows = num_rows;
@@ -205,21 +213,21 @@ void Screen::DrawCenteredText(const String& text){
 
     SetMinTextSprite_px(px_width);
 
-    // Create and configure sprite
-    TFT_eSprite sprite(&_tft);
-    sprite.createSprite(px_width, px_height_font);
+    if (!ensureSpriteSize(middle_sprite, px_width, px_height_font)) {
+        return;
+    }
     int px_full_string = CalculateFontWidth_px(p_font, text.c_str());
 
     // Reset to the right edge of the screen
     if (vec_scroll_cord[0] < (px_full_string * -1)) {
-        vec_scroll_cord[0] = sprite.width();
+        vec_scroll_cord[0] = middle_sprite.width();
     }
     if (px_full_string > px_width) {
         //scroll text 2 is mean px per frame
         vec_scroll_cord[0] -= SCROLLRATE;
         if (!is_init_cords[0] && text.length()) {
             // Scroll if text is bigger than available space
-            vec_scroll_cord[0] = sprite.width();
+            vec_scroll_cord[0] = middle_sprite.width();
             is_init_cords[0] = true;
         }
     } else if (px_full_string < vec_scroll_cord[0]) {
@@ -229,17 +237,15 @@ void Screen::DrawCenteredText(const String& text){
     }
 
     // Draw text on the sprite
-    sprite.setTextColor(COLOR_TEXT_YELLOW);
-    sprite.fillSprite(COLOR_BG);
-    sprite.setFreeFont(p_font);
-    sprite.drawString(text.c_str(), vec_scroll_cord[0], 0);
+    middle_sprite.setTextColor(COLOR_TEXT_YELLOW);
+    middle_sprite.fillSprite(COLOR_BG);
+    middle_sprite.setFreeFont(p_font);
+    middle_sprite.drawString(text.c_str(), vec_scroll_cord[0], 0);
 
     // Push sprite to display
     int x_cord = px_margin;
     int y_cord = (_tft.height() - px_height_font) / 2;
-    sprite.pushSprite(x_cord, y_cord);
-    sprite.deleteSprite();
-
+    middle_sprite.pushSprite(x_cord, y_cord);
 }
 
 void Screen::clear() {
@@ -247,16 +253,13 @@ void Screen::clear() {
 }
 
 void Screen::DrawCountdown(const String& countdown, int idx_row, const GFXfont* pFont) const {
-    int px_font_width = CalculateFontWidth_px(pFont, countdown);
-
-    int px_dx_countdown_margin = _tft.width() - px_font_width - px_margin;
-
-    DrawTextOnSprite(countdown, idx_row, px_dx_countdown_margin, 0, pFont, GetMaxCountdownTextWidth_px());
+    int max_w = GetMaxCountdownTextWidth_px();
+    int x = _tft.width() - max_w - px_margin;
+    DrawTextOnSprite(countdown, idx_row, x, 0, pFont, max_w, true, countdown_sprite);
 }
 
 void Screen::DrawName(const String& name, int row, const GFXfont* pFont) const {
-    int dxNameMargin_px = px_margin;
-    DrawTextOnSprite(name, row, dxNameMargin_px, 0, pFont, GetMaxNameTextWidth_px());
+    DrawTextOnSprite(name, row, px_margin, 0, pFont, GetMaxNameTextWidth_px(), false, name_sprite);
 }
 
 void Screen::DrawMiddleText(const std::vector<String>& vec_text_lines, bool is_barrier_free, bool has_folding_ramp, bool is_airport, int idx_row) {
@@ -280,10 +283,9 @@ void Screen::DrawMiddleText(const std::vector<String>& vec_text_lines, bool is_b
 
     SetMinTextSprite_px(px_width);
 
-
-    // Create and configure sprite
-    TFT_eSprite sprite(&_tft);
-    sprite.createSprite(px_width, px_height_font);
+    if (!ensureSpriteSize(middle_sprite, px_width, px_height_font)) {
+        return;
+    }
 
     constexpr int px_wheelchair = 23;
     constexpr int px_airplane = 24;
@@ -357,13 +359,13 @@ void Screen::DrawMiddleText(const std::vector<String>& vec_text_lines, bool is_b
         }
 
         // Draw text on the sprite
-        sprite.setTextColor(COLOR_TEXT_YELLOW);
-        sprite.fillSprite(COLOR_BG);
-        sprite.setFreeFont(p_font);
-        sprite.drawString(vec_text_lines[i].c_str(), vec_scroll_cord[i], 0);
+        middle_sprite.setTextColor(COLOR_TEXT_YELLOW);
+        middle_sprite.fillSprite(COLOR_BG);
+        middle_sprite.setFreeFont(p_font);
+        middle_sprite.drawString(vec_text_lines[i].c_str(), vec_scroll_cord[i], 0);
 
         if (draw_wheelchair) {
-            sprite.drawBitmap(
+            middle_sprite.drawBitmap(
                 px_full_string - px_wheelchair + vec_scroll_cord[i],
                 0,
                 !has_folding_ramp ? wheelchair_line_bitmap : wheelchair_bitmap,
@@ -371,7 +373,7 @@ void Screen::DrawMiddleText(const std::vector<String>& vec_text_lines, bool is_b
                 COLOR_TEXT_YELLOW, COLOR_BG
             );
         } else if (draw_airplane) {
-            sprite.drawBitmap(
+            middle_sprite.drawBitmap(
                 px_full_string - px_airplane + vec_scroll_cord[i],
                 0,
                 airplane_bitmap,
@@ -383,109 +385,72 @@ void Screen::DrawMiddleText(const std::vector<String>& vec_text_lines, bool is_b
         // Push sprite to display
         int x_cord = px_margin + px_margin + px_width_stopcode;
         int y_cord = dy + ((_tft.height() / cnt_rows) * idx_row);
-        sprite.pushSprite(x_cord, y_cord);
+        middle_sprite.pushSprite(x_cord, y_cord);
     }
-    sprite.deleteSprite();
 }
 
-void Screen::DrawTextOnSprite(const String& text, int idx_row, int x, int y, const GFXfont* p_font, int px_max_width) const {
+bool Screen::ensureSpriteSize(TFT_eSprite& sprite, int w, int h) const {
+    if (w <= 0 || h <= 0) {
+        return false;
+    }
+    if (!sprite.created() || sprite.width() != w || sprite.height() != h) {
+        if (sprite.created()) {
+            sprite.deleteSprite();
+        }
+        return sprite.createSprite(w, h) != nullptr;
+    }
+    return true;
+}
+
+void Screen::DrawTextOnSprite(const String& text, int idx_row, int x, int y, const GFXfont* p_font, int px_max_width, bool right_align, TFT_eSprite& sprite) const {
     const int px_width_sprite = CalculateFontWidth_px(p_font, text);
     const int px_height_font = CalculatefontHeight_px(p_font);
     const int px_height_full = _tft.height() / cnt_rows;
     const int dy = CalculateLineDistance_px(px_height_full, 0, px_height_font, 1, 0);
 
-    TFT_eSprite sprite(&_tft);
-    TFT_eSprite bg_left_sprite(&_tft);
-    TFT_eSprite bg_right_sprite(&_tft);
-    // TFT_eSprite bg_sprite(&_tft);  // Separate sprite for squares
+    if (!ensureSpriteSize(sprite, px_max_width, px_height_font)) {
+        return;
+    }
+    sprite.fillSprite(COLOR_BG);
 
-    // Set background colors based on DEBUG mode
-    uint16_t color_left, color_middle, color_right;
-    //#define DEBUG_DrawTextOnSprite
-    #ifdef DEBUG_DrawTextOnSprite
-    leftColor = TFT_GREEN;
-    middleColor = TFT_RED;
-    rightColor = TFT_BLUE;
-    #else
-    color_left = color_middle = color_right = COLOR_BG;
-    #endif
-
-    // Special symbols that draw manualy
+    // Special symbols that draw manually
     bool drawTopRightSquare = text == String("◱");
     bool drawBottomLeftSquare = text == String("◳");
+    int offset_x = right_align ? std::max(0, px_max_width - px_width_sprite) : 0;
 
     if (drawTopRightSquare || drawBottomLeftSquare) {
-        sprite.createSprite(px_height_font, px_height_font);
-        sprite.fillSprite(color_middle);
         int px_sqaure_size = (px_height_font / 2) - 6;
         if (drawTopRightSquare) {
-        // down left
-        sprite.fillRect(px_height_font / 2, 0, px_sqaure_size, px_sqaure_size,
-                        TFT_YELLOW);
-        // up right
-        sprite.fillRect(0, px_height_font / 2, px_sqaure_size, px_sqaure_size,
-                        TFT_YELLOW);
+            sprite.fillRect(offset_x + px_height_font / 2, 0, px_sqaure_size, px_sqaure_size, TFT_YELLOW);
+            sprite.fillRect(offset_x, px_height_font / 2, px_sqaure_size, px_sqaure_size, TFT_YELLOW);
         } else if (drawBottomLeftSquare) {
-        // left up
-        sprite.fillRect(0, 0, px_sqaure_size, px_sqaure_size, TFT_YELLOW);
-        // down right
-        sprite.fillRect(px_height_font / 2, px_height_font / 2, px_sqaure_size,
-                        px_sqaure_size, TFT_YELLOW);
+            sprite.fillRect(offset_x, 0, px_sqaure_size, px_sqaure_size, TFT_YELLOW);
+            sprite.fillRect(offset_x + px_height_font / 2, px_height_font / 2, px_sqaure_size, px_sqaure_size, TFT_YELLOW);
         }
-
     } else {
-        sprite.createSprite(px_width_sprite, px_height_font);
-        sprite.fillSprite(color_middle);
         sprite.setTextColor(COLOR_TEXT_YELLOW);
         sprite.setFreeFont(p_font);
-        sprite.drawString(text, 0, 0);
+        sprite.drawString(text, offset_x, 0);
     }
-    // if (px_width_sprite < px_max_width) {
-    //  Create and display left background sprite
-    bg_left_sprite.createSprite(px_max_width - px_width_sprite, px_height_font);
-    bg_left_sprite.fillSprite(color_left);
-    int bg_left_x_cord = x - (px_max_width - px_width_sprite);
-    int bg_left_y_cord = y + dy + (px_height_full * idx_row);
-    bg_left_sprite.pushSprite(bg_left_x_cord, bg_left_y_cord);
-    bg_left_sprite.deleteSprite();
 
-    // Create and display right background sprite
-    const int bg_right_x = x + px_width_sprite;
-    const int bg_right_width = px_max_width - px_width_sprite;
-    bg_right_sprite.createSprite(bg_right_width, px_height_font);
-    bg_right_sprite.fillSprite(color_right);
-    bg_right_sprite.pushSprite(bg_right_x, y + dy + (px_height_full * idx_row));
-    bg_right_sprite.deleteSprite();
-    //}
-
-    // Create and display text sprite
-    /*sprite.createSprite(px_width_sprite, px_height_font);
-            sprite.fillSprite(color_middle);
-            sprite.setTextColor(COLOR_TEXT_YELLOW);
-            sprite.setFreeFont(p_font);
-            sprite.drawString(text, 0, 0);*/
     sprite.pushSprite(x, y + dy + (px_height_full * idx_row));
-    sprite.deleteSprite();
 }
 
 void Screen::drawLines() const {
-    // Create a TFT_eSprite for drawing separator lines
-    TFT_eSprite lines_separator(&_tft);
-    // Create a N-pixel tall sprite
-    lines_separator.createSprite(_tft.width(), px_separate_line_height);
+    if (cnt_rows <= 1) {
+        return;
+    }
+    if (!ensureSpriteSize(line_sprite, _tft.width(), px_separate_line_height)) {
+        return;
+    }
 
     for (int i = 1; i < cnt_rows; ++i) {
         int px_height_and_sprite = (_tft.height() - (px_separate_line_height * i));
         int y_cord = px_height_and_sprite / cnt_rows * i;
-        // Clear the sprite and draw a horizontal line
-        lines_separator.fillSprite(TFT_BLACK);
-        lines_separator.drawFastHLine(0, 0, _tft.width(), TFT_BLACK);
-
-        // Push the sprite to display at the specified Y-coordinate
-        lines_separator.pushSprite(0, y_cord);
+        line_sprite.fillSprite(TFT_BLACK);
+        line_sprite.drawFastHLine(0, 0, _tft.width(), TFT_BLACK);
+        line_sprite.pushSprite(0, y_cord);
     }
-    // Delete the sprite to free up memory
-    lines_separator.deleteSprite();
 }
 
 void Screen::SetMaxNameTextWidth_px(int px_w) {
@@ -537,21 +502,11 @@ int Screen::CalculateFontWidth_px(const GFXfont* p_font, const String& str) cons
         return CalculatefontHeight_px(p_font);  // height == px_width in square
     }
 
-    TFT_eSprite Calculator = TFT_eSprite(&_tft);
-    Calculator.setFreeFont(p_font);
-    int px_w = Calculator.textWidth(str);
-    Calculator.deleteSprite();
-    return px_w;
+    calc_sprite.setFreeFont(p_font);
+    return calc_sprite.textWidth(str);
 }
 
 int Screen::CalculatefontHeight_px(const GFXfont* p_font) const {
-    // Getter V1
-    // TFT_eSprite Calculator = TFT_eSprite(&_tft);
-    // Calculator.createSprite(_tft.px_width() * 8, _tft.height());
-    // Calculator.setFreeFont(p_font);
-    // return Calculator.px_height_font();
-
-    // Getter V2
     // Check if the height has already been calculated for this p_font
     auto it = font_height_cache.find(p_font);
     if (it != font_height_cache.end()) {
@@ -563,8 +518,7 @@ int Screen::CalculatefontHeight_px(const GFXfont* p_font) const {
         "abcdefghijklmnopqrstuvwxyz"
         "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
         "0123456789";
-    TFT_eSprite Calculator = TFT_eSprite(&_tft);
-    Calculator.setFreeFont(p_font);
+    calc_sprite.setFreeFont(p_font);
 
     uint16_t len = strlen(t);
     uint16_t maxH = 0;
@@ -604,22 +558,50 @@ void Screen::FullResetScroll() {
             vec_init_scrolls_coords[i][j] = false;
         }
     }
-}
 
-void Screen::SelectiveResetScroll(const std::vector<bool>& isNeedReset) {
-    for (size_t i = 0; i < vec_scrolls_coords.size(); ++i) {
-        for (size_t j = 0; j < vec_scrolls_coords[i].size(); ++j) {
-            if (isNeedReset[i]) {
-                vec_scrolls_coords[i][j] = 0;
-            }
+    for (size_t i = 0; i < scroll_states.size(); ++i) {
+        for (size_t j = 0; j < scroll_states[i].size(); ++j) {
+            scroll_states[i][j] = ScrollState::WAIT_BEFORE;
         }
     }
 
-    for (size_t i = 0; i < vec_init_scrolls_coords.size(); ++i) {
+    for (size_t i = 0; i < scroll_timestamps.size(); ++i) {
+        for (size_t j = 0; j < scroll_timestamps[i].size(); ++j) {
+            scroll_timestamps[i][j] = 0;
+        }
+    }
+}
+
+void Screen::SelectiveResetScroll(const std::vector<bool>& isNeedReset) {
+    const size_t coord_limit = std::min(vec_scrolls_coords.size(), isNeedReset.size());
+    for (size_t i = 0; i < coord_limit; ++i) {
+        if (!isNeedReset[i]) continue;
+        for (size_t j = 0; j < vec_scrolls_coords[i].size(); ++j) {
+            vec_scrolls_coords[i][j] = 0;
+        }
+    }
+
+    const size_t init_limit = std::min(vec_init_scrolls_coords.size(), isNeedReset.size());
+    for (size_t i = 0; i < init_limit; ++i) {
+        if (!isNeedReset[i]) continue;
         for (size_t j = 0; j < vec_init_scrolls_coords[i].size(); ++j) {
-            if (isNeedReset[i]) {
-                vec_init_scrolls_coords[i][j] = false;
-            }
+            vec_init_scrolls_coords[i][j] = false;
+        }
+    }
+
+    const size_t state_limit = std::min(scroll_states.size(), isNeedReset.size());
+    for (size_t i = 0; i < state_limit; ++i) {
+        if (!isNeedReset[i]) continue;
+        for (size_t j = 0; j < scroll_states[i].size(); ++j) {
+            scroll_states[i][j] = ScrollState::WAIT_BEFORE;
+        }
+    }
+
+    const size_t ts_limit = std::min(scroll_timestamps.size(), isNeedReset.size());
+    for (size_t i = 0; i < ts_limit; ++i) {
+        if (!isNeedReset[i]) continue;
+        for (size_t j = 0; j < scroll_timestamps[i].size(); ++j) {
+            scroll_timestamps[i][j] = 0;
         }
     }
 }

@@ -113,8 +113,11 @@ void Configuration::set_rbl_filter(const String& value) {
     xSemaphoreGiveRecursive(this->lock);
 }
 
-const String& Configuration::get_rbl_filter() {
-    return this->ram_rbl_filter;
+String Configuration::get_rbl_filter() {
+    xSemaphoreTakeRecursive(this->lock, portMAX_DELAY);
+    String value = this->ram_rbl_filter;
+    xSemaphoreGiveRecursive(this->lock);
+    return value;
 }
 
 void Configuration::set_eva_filter(const String& value) {
@@ -127,34 +130,45 @@ void Configuration::set_eva_filter(const String& value) {
     xSemaphoreGiveRecursive(this->lock);
 }
 
-const String& Configuration::get_eva_filter() {
-    return this->ram_eva_filter;
+String Configuration::get_eva_filter() {
+    xSemaphoreTakeRecursive(this->lock, portMAX_DELAY);
+    String value = this->ram_eva_filter;
+    xSemaphoreGiveRecursive(this->lock);
+    return value;
 }
 
 void Configuration::set_rbl(const String& value) {
     xSemaphoreTakeRecursive(this->lock, portMAX_DELAY);
     this->ram_rbl = value;
+    this->ram_rbl.trim();
     this->begin();
     this->db.putString(PREF_RBL, this->ram_rbl);
     this->end();
     xSemaphoreGiveRecursive(this->lock);
 }
 
-const String& Configuration::get_rbl() {
-    return this->ram_rbl;
+String Configuration::get_rbl() {
+    xSemaphoreTakeRecursive(this->lock, portMAX_DELAY);
+    String value = this->ram_rbl;
+    xSemaphoreGiveRecursive(this->lock);
+    return value;
 }
 
 void Configuration::set_eva(const String& value) {
     xSemaphoreTakeRecursive(this->lock, portMAX_DELAY);
     this->ram_eva = value;
+    this->ram_eva.trim();
     this->begin();
     this->db.putString(PREF_EVA, this->ram_eva);
     this->end();
     xSemaphoreGiveRecursive(this->lock);
 }
 
-const String& Configuration::get_eva() {
-    return this->ram_eva;
+String Configuration::get_eva() {
+    xSemaphoreTakeRecursive(this->lock, portMAX_DELAY);
+    String value = this->ram_eva;
+    xSemaphoreGiveRecursive(this->lock);
+    return value;
 }
 
 void Configuration::set_eco_mode(EcoMode value) {
@@ -223,6 +237,8 @@ EcoModeState Configuration::get_eco_mode_state() {
 }
 
 void Configuration::set_brightness(double value) {
+    if (value < 0.0) value = 0.0;
+    if (value > 100.0) value = 100.0;
     xSemaphoreTakeRecursive(this->lock, portMAX_DELAY);
     this->ram_brightness = value;
     this->begin();

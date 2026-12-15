@@ -1,6 +1,8 @@
+#include "eco_scheduler.h"
 #include "json.h"
 
 time_t timegm(struct tm *const t){
+    ScopedTzLock tz_guard;
     time_t ret;
     char *tz;
 

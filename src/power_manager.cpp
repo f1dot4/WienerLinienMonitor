@@ -1,3 +1,4 @@
+#include <ESPmDNS.h>
 #include "colors.h"
 #include "config.h"
 #include "eco_scheduler.h"
@@ -6,6 +7,7 @@
 #include "resources.h"
 #include "screen.h"
 #include "traffic.h"
+#include "web_ui.h"
 
 namespace {
 
@@ -164,9 +166,9 @@ void PowerManager::configure_wifi_manager() {
     static WiFiManagerParameter param_poll_token(
         PARAM_ID_POLL_TOKEN,
         prompt_poll_token.c_str(),
-        config.get_poll_token().c_str(),
+        "",
         256,
-        "type='password' autocomplete='off' placeholder='Optional Bearer token'"
+        "type='password' autocomplete='off' placeholder='Leave blank to keep existing token'"
     );
     static WiFiManagerParameter param_poll_interval(
         PARAM_ID_POLL_INTERVAL,
@@ -232,7 +234,7 @@ void PowerManager::refresh_wifi_manager_parameters() {
         }
     }
     if (g_param_poll_url) g_param_poll_url->setValue(config.get_poll_url().c_str(), 192);
-    if (g_param_poll_token) g_param_poll_token->setValue(config.get_poll_token().c_str(), 256);
+    if (g_param_poll_token) g_param_poll_token->setValue("", 256);
     if (g_param_poll_interval) {
         g_param_poll_interval->setValue(String(config.get_poll_interval_sec()).c_str(), 6);
     }
@@ -267,7 +269,9 @@ void PowerManager::save_wfi_manager_parameters(WiFiManager& wifi_manager){
         } else if (id == PARAM_ID_POLL_URL){
             config.set_poll_url(value);
         } else if (id == PARAM_ID_POLL_TOKEN){
-            config.set_poll_token(value);
+            if (!value.isEmpty()) {
+                config.set_poll_token(value);
+            }
         } else if (id == PARAM_ID_POLL_INTERVAL){
             config.set_poll_interval_sec(value.toInt());
         } else if (id.startsWith(PARAM_ID_NIGHT_PREFIX)) {
@@ -277,7 +281,7 @@ void PowerManager::save_wfi_manager_parameters(WiFiManager& wifi_manager){
     }
 }
 
-void PowerManager::register_http_routes(std::function<void(WebServer&)> registrar) {
+void PowerManager::register_http_routes(std::function<void(WebServer&, bool)> registrar) {
     this->http_route_registrar = registrar;
 }
 
@@ -293,9 +297,12 @@ void PowerManager::start_http_server() {
     }
     this->http_server.reset(new WebServer(80));
     if (this->http_route_registrar) {
-        this->http_route_registrar(*this->http_server);
+        this->http_route_registrar(*this->http_server, true);
     }
     this->http_server->begin();
+    if (MDNS.begin("wlmonitor")) {
+        MDNS.addService("http", "tcp", 80);
+    }
     Serial.println(F("Runtime HTTP server started on port 80."));
     xSemaphoreGiveRecursive(this->http_mutex);
 }
@@ -303,6 +310,7 @@ void PowerManager::start_http_server() {
 void PowerManager::stop_http_server() {
     xSemaphoreTakeRecursive(this->http_mutex, portMAX_DELAY);
     if (this->http_server) {
+        MDNS.end();
         this->http_server->stop();
         this->http_server.reset();
         Serial.println(F("Runtime HTTP server stopped."));
@@ -325,7 +333,7 @@ void PowerManager::setup() {
     // Register custom endpoints (e.g. /api/poll-check) on WiFiManager's internal server before it starts.
     wifi_manager.setWebServerCallback([this]() {
         if (this->wifi_manager.server && this->http_route_registrar) {
-            this->http_route_registrar(*this->wifi_manager.server);
+            this->http_route_registrar(*this->wifi_manager.server, false);
         }
     });
 
@@ -344,12 +352,14 @@ void PowerManager::setup() {
     // This is helpful to avoid the device hanging on the setup screen if it is already configured
     // because of an internet connection problem
     wifi_manager.setConfigPortalTimeout(900);
+    WiFi.setSleep(false);
     // Attempt to connect to Wi-Fi
     bool isConnected = wifi_manager.autoConnect(StringDatabase::GetWiFissid().c_str());
 
     if (!isConnected) {
         ESP.restart();
     } else {
+        WiFi.setSleep(true);
         this->_tft.fillScreen(COLOR_BG);
         this->save_wfi_manager_parameters(wifi_manager);
     }
@@ -405,6 +415,7 @@ void PowerManager::reconfigure() {
     // Free port 80 before WiFiManager binds its own WebServer(80).
     this->stop_http_server();
     this->refresh_wifi_manager_parameters();
+    WiFi.setSleep(false);
 
     wifi_manager.setSaveParamsCallback([this]() {
         Serial.println(F("Settings saved by user!"));
@@ -434,8 +445,17 @@ void PowerManager::reconfigure() {
                 vTaskDelay(pdMS_TO_TICKS(50));
             }
 
+            String prev_rbl = config.get_rbl();
+            String prev_rbl_filter = config.get_rbl_filter();
+            String prev_eva = config.get_eva();
+            String prev_eva_filter = config.get_eva_filter();
+
             this->save_wfi_manager_parameters(wifi_manager);
             apply_timezone(config.get_timezone());
+
+            bool wl_changed = (prev_rbl != config.get_rbl() || prev_rbl_filter != config.get_rbl_filter());
+            bool oebb_changed = (prev_eva != config.get_eva() || prev_eva_filter != config.get_eva_filter());
+            queue_reload_actions(false, wl_changed, oebb_changed);
 
             wifi_manager.stopWebPortal();
 
@@ -446,6 +466,7 @@ void PowerManager::reconfigure() {
             if (!wifi_manager.autoConnect()) {
                 ESP.restart();
             } else {
+                WiFi.setSleep(true);
                 this->_tft.fillScreen(COLOR_BG);
                 if (!this->is_eco_active()) {
                     this->task_resume();
@@ -528,13 +549,16 @@ void PowerManager::backlight_off(double brightness){
 }
 
 void PowerManager::setup_backlight_pwm() {
+    int prev_duty = 0;
     if(this->is_dimming_enabled()){
+        prev_duty = ledcRead(bl_pwm_channel);
         ledcDetachPin(TFT_BL);
         use_bl_pwm = false;
     }
     for (bl_pwm_channel = 0; bl_pwm_channel < 16; bl_pwm_channel++){
         if (ledcSetup(bl_pwm_channel, DEFAULT_PWM_FREQUENCY, DEFAULT_PWM_RESOLUTION) != 0){
             ledcAttachPin(TFT_BL, bl_pwm_channel);
+            ledcWrite(bl_pwm_channel, prev_duty);
             use_bl_pwm = true;
             break;
         }
@@ -692,11 +716,9 @@ void PowerManager::eco_mode_on(EcoMode mode) {
             set_cpu_frequency(80);
             break;
         case ECO_LIGHT:
-            if (getCpuFrequencyMhz() != 240) {
-                set_cpu_frequency(240);
-            }
-            task_resume();
             display_off();
+            task_suspend();
+            set_cpu_frequency(80);
             break;
         default:
             break;
@@ -722,6 +744,8 @@ void PowerManager::eco_mode_off() {
             display_on();
             break;
         case ECO_LIGHT:
+            set_cpu_frequency(240);
+            task_resume();
             start_http_server();
             display_on();
             break;
