@@ -378,7 +378,11 @@ void action_eco_mode(unsigned long time_pressed){
             switch (config.get_eco_mode_state())
             {
                 case ECO_OFF:
-                    activate_eco_mode();
+                    if (wake_override_active()) {
+                        set_wake_override(true);
+                    } else {
+                        activate_eco_mode();
+                    }
                     break;
                 case ECO_ON:
                 case ECO_AUTOMATIC_ON:
@@ -460,6 +464,7 @@ void deactivate_eco_mode(bool manual_wake) {
     EcoMode prev_active = config.get_active_eco_mode();
     pm.eco_mode_off();
     config.set_eco_mode_state(ECO_OFF);
+    wl_departure.trigger_update();
 
     if (config.get_eva().length() > 0 && !oebb_departure.is_connected()) {
         if (prev_active == ECO_HEAVY || prev_active == ECO_MEDIUM) {
@@ -511,6 +516,10 @@ void setup() {
     // Loading the config
     Configuration& config = Configuration::getInstance();
     config.load();
+    set_wake_override(true);
+    if (config.get_eco_mode_state() != ECO_OFF) {
+        config.set_eco_mode_state(ECO_OFF);
+    }
     // Create the PowerManager + TrafficManager Instance
     PowerManager& pm = PowerManager::getInstance();
     TraficManager& tm = TraficManager::getInstance();
@@ -570,10 +579,13 @@ void setup() {
     pm.setup();
 
     // Sync with a time server using configured POSIX timezone
+    bool restore_eco = (config.get_eco_mode_state() != ECO_OFF);
     TFT_eSPI& tft = pm.get_tft();
     tft.setCursor(0, 0, INSTRUCTION_FONT_SIZE);
     tft.setTextColor(COLOR_TEXT_YELLOW, COLOR_BG);
-    tft.println(F("\n\n\nTime Synchronisation..."));
+    if (!restore_eco) {
+        tft.println(F("\n\n\nTime Synchronisation..."));
+    }
     apply_timezone(config.get_timezone());
     Serial.println(F("Waiting for NTP time sync..."));
     struct tm timeinfo;
@@ -585,6 +597,7 @@ void setup() {
 
     // Check if WiFi is successfully connected
     if (WiFi.status() != WL_CONNECTED) {
+        pm.backlight_on(config.get_brightness());
         tft.fillScreen(COLOR_BG);
         tft.setCursor(0, 0, INSTRUCTION_FONT_SIZE);
         tft.setTextColor(COLOR_TEXT_YELLOW, COLOR_BG);
@@ -604,7 +617,7 @@ void setup() {
     }
     pm.draw();
 
-    if (config.get_eco_mode_state() != ECO_OFF) {
+    if (restore_eco) {
         pm.eco_mode_on(config.get_active_eco_mode());
     }
     if (!pm.is_eco_active() || config.get_active_eco_mode() != ECO_HEAVY) {
