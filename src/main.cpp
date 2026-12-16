@@ -354,6 +354,10 @@ void action_reset(unsigned long time_pressed){
 void action_dim(){
     PowerManager& pm = PowerManager::getInstance();
     Configuration& config = Configuration::getInstance();
+    if (pm.is_eco_active()) {
+        deactivate_eco_mode(true);
+        return;
+    }
     double brightness = config.get_brightness();
     if (brightness > 75.0) {
         brightness = 75.0;
@@ -416,7 +420,10 @@ void action_reconfigure(){
 }
 
 void action_unused(){
-    // Unused action
+    PowerManager& pm = PowerManager::getInstance();
+    if (pm.is_eco_active()) {
+        deactivate_eco_mode(true);
+    }
 }
 
 /* Eco Mode State Transitions Functions */
