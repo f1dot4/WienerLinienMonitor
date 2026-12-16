@@ -154,14 +154,7 @@ void OEBBDeparture::get_station() {
                 Serial.printf("Station %s: %s\n", this->station_name, this->station_id);                
             } else {
                 Serial.printf("HTTP Code: %d\n", http_code);
-                // Currently the software causes a lot of heap fragmentation
-                // This causes the SSL connection to fail, because it needs a lot of continuous RAM 
-                // To fix this the original software defined a reboot interval
-                // If SSL fails, the connection will be refused
-                if (http_code == HTTPC_ERROR_CONNECTION_REFUSED){
-                    // We restart to reset the heap
-                    ESP.restart();
-                }
+                // Transient SSL/connection errors (e.g. -29312 EOF -> -1) are retried on the next setup/reload.
             }
             https.end();
             network.release();
