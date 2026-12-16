@@ -35,6 +35,8 @@ void action_reconfigure();
 void activate_eco_mode();
 void activate_eco_mode(EcoMode target_mode, EcoModeState target_state);
 void deactivate_eco_mode();
+void apply_auto_eco_level(EcoMode target);
+void restore_auto_heavy_sleep();
 
 /* Global Variables */
 ButtonTaskConfig button_1_cfg;
@@ -224,59 +226,74 @@ void task_eco_supervisor(void* pvParameters) {
                     String poll_token = config.get_poll_token();
 
                     if (eco_state == ECO_AUTOMATIC_ON) {
-                        if (!in_night) {
-                            if (polling_enabled) {
-                                bool should_wake = false;
-                                if (active_mode == ECO_HEAVY) {
-                                    pm.set_cpu_frequency(240);
-                                    bool wifi_ok = pm.wifi_start();
-                                    if (wifi_ok) {
-                                        pm.eco_release();
-                                        PollResult res = poll_presence_url(poll_url, poll_token);
-                                        should_wake = (res.ok && res.presence == PresenceState::On);
-                                        if (pm.eco_acquire() != pdTRUE) {
-                                            continue;
-                                        }
-                                    }
-                                    if (!pm.is_portal_active() && config.get_eco_mode_state() == ECO_AUTOMATIC_ON) {
-                                        if (should_wake) {
-                                            deactivate_eco_mode();
-                                        } else if (config.get_active_eco_mode() == ECO_HEAVY) {
-                                            pm.wifi_stop();
-                                            pm.set_cpu_frequency(80);
-                                        }
-                                    }
+                        if (in_night) {
+                            // Night hours always win: keep the configured sleep level.
+                            // This also switches from a present level to the sleep level at night start.
+                            apply_auto_eco_level(configured_mode);
+                        } else if (polling_enabled) {
+                            EcoMode present_mode = config.get_present_eco_mode();
+                            if (active_mode == ECO_HEAVY) {
+                                pm.set_cpu_frequency(240);
+                                bool wifi_ok = pm.wifi_start();
+                                if (!wifi_ok) {
+                                    restore_auto_heavy_sleep();
                                 } else {
                                     pm.eco_release();
                                     PollResult res = poll_presence_url(poll_url, poll_token);
-                                    should_wake = (res.ok && res.presence == PresenceState::On);
                                     if (pm.eco_acquire() != pdTRUE) {
                                         continue;
                                     }
-                                    if (should_wake && !pm.is_portal_active() &&
-                                        config.get_eco_mode_state() == ECO_AUTOMATIC_ON) {
-                                        deactivate_eco_mode();
+                                    if (!pm.is_portal_active() && config.get_eco_mode_state() == ECO_AUTOMATIC_ON) {
+                                        if (res.ok) {
+                                            if (res.presence == PresenceState::On) {
+                                                apply_auto_eco_level(present_mode);
+                                            } else if (res.presence == PresenceState::Off) {
+                                                apply_auto_eco_level(configured_mode);
+                                            }
+                                        }
+                                    }
+                                    // Undo the temporary 240 MHz/Wi-Fi wake if HEAVY is still the active level
+                                    // (e.g. presence Off, Unknown, or failed poll). No-op for other targets.
+                                    restore_auto_heavy_sleep();
+                                }
+                            } else {
+                                pm.eco_release();
+                                PollResult res = poll_presence_url(poll_url, poll_token);
+                                if (pm.eco_acquire() != pdTRUE) {
+                                    continue;
+                                }
+                                if (res.ok && !pm.is_portal_active() &&
+                                    config.get_eco_mode_state() == ECO_AUTOMATIC_ON) {
+                                    if (res.presence == PresenceState::On) {
+                                        apply_auto_eco_level(present_mode);
+                                    } else if (res.presence == PresenceState::Off) {
+                                        apply_auto_eco_level(configured_mode);
                                     }
                                 }
-                            } else if (night_enabled && exited_night) {
-                                // Night-hours only (no presence URL): wake automatically only on night window exit (true -> false).
-                                deactivate_eco_mode();
                             }
+                        } else if (night_enabled && exited_night) {
+                            // Night-hours only (no presence URL): wake automatically only on night window exit (true -> false).
+                            deactivate_eco_mode();
                         }
                     } else if (eco_state == ECO_OFF) {
                         if (in_night && configured_mode != NO_ECO) {
                             activate_eco_mode(configured_mode, ECO_AUTOMATIC_ON);
-                        } else if (polling_enabled && configured_mode != NO_ECO) {
+                        } else if (!in_night && polling_enabled &&
+                                   (configured_mode != NO_ECO || config.get_present_eco_mode() != NO_ECO)) {
+                            EcoMode present_mode = config.get_present_eco_mode();
                             pm.eco_release();
                             PollResult res = poll_presence_url(poll_url, poll_token);
                             if (pm.eco_acquire() != pdTRUE) {
                                 continue;
                             }
-                            if (res.ok && res.presence == PresenceState::Off &&
-                                !pm.is_portal_active() && config.get_eco_mode_state() == ECO_OFF) {
-                                EcoMode latest_mode = config.get_eco_mode();
-                                if (latest_mode != NO_ECO) {
-                                    activate_eco_mode(latest_mode, ECO_AUTOMATIC_ON);
+                            if (res.ok && !pm.is_portal_active() && config.get_eco_mode_state() == ECO_OFF) {
+                                if (res.presence == PresenceState::Off) {
+                                    EcoMode latest_mode = config.get_eco_mode();
+                                    if (latest_mode != NO_ECO) {
+                                        activate_eco_mode(latest_mode, ECO_AUTOMATIC_ON);
+                                    }
+                                } else if (res.presence == PresenceState::On && present_mode != NO_ECO) {
+                                    apply_auto_eco_level(present_mode);
                                 }
                             }
                         }
@@ -423,6 +440,35 @@ void deactivate_eco_mode() {
     }
 
     pm.eco_release();
+}
+
+void apply_auto_eco_level(EcoMode target) {
+    Configuration& config = Configuration::getInstance();
+    EcoModeState state = config.get_eco_mode_state();
+    EcoMode active = config.get_active_eco_mode();
+    if (target == NO_ECO) {
+        if (state != ECO_OFF) deactivate_eco_mode();
+        return;
+    }
+    if (state == ECO_AUTOMATIC_ON && active == target) return;
+    if (state == ECO_OFF) {
+        activate_eco_mode(target, ECO_AUTOMATIC_ON);
+        return;
+    }
+    // Level change while automatic: full wake then enter target to restore Wi-Fi/ÖBB correctly.
+    deactivate_eco_mode();
+    activate_eco_mode(target, ECO_AUTOMATIC_ON);
+}
+
+void restore_auto_heavy_sleep() {
+    Configuration& config = Configuration::getInstance();
+    PowerManager& pm = PowerManager::getInstance();
+    if (!pm.is_portal_active() &&
+        config.get_eco_mode_state() == ECO_AUTOMATIC_ON &&
+        config.get_active_eco_mode() == ECO_HEAVY) {
+        pm.wifi_stop();
+        pm.set_cpu_frequency(80);
+    }
 }
 
 /**

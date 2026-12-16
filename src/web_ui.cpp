@@ -120,6 +120,7 @@ void handle_get_config(WebServer& server) {
     doc["filter_eva"] = config.get_eva_filter();
     doc["lines_count"] = config.get_number_lines();
     doc["power_mode"] = static_cast<int>(config.get_eco_mode());
+    doc["present_mode"] = static_cast<int>(config.get_present_eco_mode());
     doc["brightness"] = config.get_brightness();
     doc["tz"] = config.get_timezone();
     doc["poll_url"] = config.get_poll_url();
@@ -164,6 +165,7 @@ void handle_post_config(WebServer& server) {
     String new_filter_eva = req["filter_eva"] | config.get_eva_filter();
     int32_t new_lines = req["lines_count"] | config.get_number_lines();
     int32_t new_power_mode = req["power_mode"] | static_cast<int32_t>(config.get_eco_mode());
+    int32_t new_present_mode = req["present_mode"] | static_cast<int32_t>(config.get_present_eco_mode());
     String new_tz = req["tz"] | config.get_timezone();
     String new_poll_url = req["poll_url"] | config.get_poll_url();
     int32_t new_poll_interval = req["poll_interval"] | config.get_poll_interval_sec();
@@ -184,6 +186,10 @@ void handle_post_config(WebServer& server) {
     }
     if (new_power_mode < NO_ECO || new_power_mode > ECO_HEAVY) {
         send_error_json(server, 400, "power_mode must be between 0 and 3");
+        return;
+    }
+    if (new_present_mode < NO_ECO || new_present_mode > ECO_HEAVY) {
+        send_error_json(server, 400, "present_mode must be between 0 and 3");
         return;
     }
     TzCheckResult tz_res = validate_posix_tz(new_tz, config);
@@ -229,6 +235,7 @@ void handle_post_config(WebServer& server) {
     config.set_eva_filter(new_filter_eva);
     config.set_number_lines(new_lines);
     config.set_eco_mode(new_power_mode);
+    config.set_present_eco_mode(new_present_mode);
     config.set_timezone(new_tz);
     for (int w = 0; w < NIGHT_DAY_COUNT; ++w) {
         config.set_night_hours(w, new_nights[w]);
