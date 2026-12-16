@@ -338,6 +338,7 @@ void PowerManager::setup() {
     });
 
     wifi_manager.setAPCallback([this](WiFiManager*) {
+        this->backlight_on(Configuration::getInstance().get_brightness());
         TFT_eSPI& tft = this->get_tft();
         tft.fillScreen(COLOR_BG);
         tft.setCursor(0, 0, INSTRUCTION_FONT_SIZE);
@@ -494,7 +495,9 @@ void PowerManager::begin(double brightness){
   _tft.fillScreen(COLOR_BG);
   setup_backlight_pwm();
   delay(50);
-  backlight_on(brightness);
+  if (Configuration::getInstance().get_eco_mode_state() == ECO_OFF) {
+    backlight_on(brightness);
+  }
 }
 
 void PowerManager::draw(){
@@ -709,16 +712,19 @@ void PowerManager::eco_mode_on(EcoMode mode) {
             display_off();
             wifi_stop();
             task_suspend();
+            this->_tft.fillScreen(COLOR_BG);
             set_cpu_frequency(80);
             break;
         case ECO_MEDIUM:
             display_off();
             task_suspend();
+            this->_tft.fillScreen(COLOR_BG);
             set_cpu_frequency(80);
             break;
         case ECO_LIGHT:
             display_off();
             task_suspend();
+            this->_tft.fillScreen(COLOR_BG);
             set_cpu_frequency(80);
             break;
         default:
