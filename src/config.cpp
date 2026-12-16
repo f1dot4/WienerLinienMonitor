@@ -5,6 +5,7 @@ Configuration::Configuration()
     : lock(nullptr),
       ram_number_lines(DEFAULT_NUMBER_LINES),
       ram_eco_mode(ECO_LIGHT),
+      ram_present_eco_mode(NO_ECO),
       ram_active_eco_mode(ECO_LIGHT),
       ram_eco_state(ECO_OFF),
       ram_brightness(100.0),
@@ -30,6 +31,11 @@ void Configuration::load() {
     this->ram_eva = this->db.getString(PREF_EVA);
     this->ram_eva_filter = this->db.getString(PREF_EVA_FILTER);
     this->ram_eco_mode = static_cast<EcoMode>(this->db.getInt(PREF_ECO_MODE, ECO_LIGHT));
+    int32_t present_mode = this->db.getInt(PREF_PRESENT_ECO, NO_ECO);
+    if (present_mode < NO_ECO || present_mode > ECO_HEAVY) {
+        present_mode = NO_ECO;
+    }
+    this->ram_present_eco_mode = static_cast<EcoMode>(present_mode);
     this->ram_active_eco_mode = static_cast<EcoMode>(
         this->db.getInt(PREF_ACTIVE_ECO, static_cast<int32_t>(this->ram_eco_mode))
     );
@@ -190,6 +196,29 @@ void Configuration::set_eco_mode(int32_t value) {
 EcoMode Configuration::get_eco_mode() {
     xSemaphoreTakeRecursive(this->lock, portMAX_DELAY);
     EcoMode value = this->ram_eco_mode;
+    xSemaphoreGiveRecursive(this->lock);
+    return value;
+}
+
+void Configuration::set_present_eco_mode(EcoMode value) {
+    this->set_present_eco_mode(static_cast<int32_t>(value));
+}
+
+void Configuration::set_present_eco_mode(int32_t value) {
+    xSemaphoreTakeRecursive(this->lock, portMAX_DELAY);
+    if (value < NO_ECO || value > ECO_HEAVY) {
+        value = NO_ECO;
+    }
+    this->ram_present_eco_mode = static_cast<EcoMode>(value);
+    this->begin();
+    this->db.putInt(PREF_PRESENT_ECO, value);
+    this->end();
+    xSemaphoreGiveRecursive(this->lock);
+}
+
+EcoMode Configuration::get_present_eco_mode() {
+    xSemaphoreTakeRecursive(this->lock, portMAX_DELAY);
+    EcoMode value = this->ram_present_eco_mode;
     xSemaphoreGiveRecursive(this->lock);
     return value;
 }

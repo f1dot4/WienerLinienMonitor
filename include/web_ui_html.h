@@ -90,13 +90,14 @@ a{color:var(--accent)}
           <button type="button" onclick="ctrl({lines_count:3})">3 Rows</button>
           <button type="button" onclick="ctrl({refresh:true})">Fetch WL Now</button>
         </div>
-        <label style="margin-top:10px">ECO Override</label>
+        <label style="margin-top:10px">ECO Override (applies immediately)</label>
         <div class="row">
           <button type="button" class="primary" onclick="ctrl({eco:'off'})">Wake</button>
           <button type="button" onclick="ctrl({eco:'light'})">Light</button>
           <button type="button" onclick="ctrl({eco:'medium'})">Medium</button>
           <button type="button" onclick="ctrl({eco:'heavy'})">Heavy</button>
         </div>
+        <div class="msg muted">Changes the current ECO mode now. Does not change the Sleep or Present ECO Levels. A manual override is remembered across reboots and pauses automatic night/presence control until Wake.</div>
       </div>
     </div>
     <div id="ctrl_msg" class="msg"></div>
@@ -130,17 +131,29 @@ a{color:var(--accent)}
         </select>
       </div>
       <div>
-        <label>Default ECO Power Save Mode</label>
+        <label>Sleep ECO Level (night or absent)</label>
         <select id="power_mode">
-          <option value="0">0 - Disabled (Always Active)</option>
-          <option value="1">1 - Light (Display Off + 80MHz)</option>
-          <option value="2">2 - Medium (+ OEBB WS Off)</option>
-          <option value="3">3 - Heavy (+ WiFi Off)</option>
+          <option value="0">0 - Disabled (always active)</option>
+          <option value="1">1 - Light (display off, 80 MHz; ÖBB stays connected)</option>
+          <option value="2">2 - Medium (Light + ÖBB WebSocket off)</option>
+          <option value="3">3 - Heavy (Medium + Wi-Fi off; web UI asleep)</option>
         </select>
+        <div class="msg muted">Sleep level used inside night hours or when presence is off/absent. Also used by the physical ECO button. Does not affect an active manual override.</div>
+      </div>
+      <div>
+        <label>Present ECO Level (outside night, presence on)</label>
+        <select id="present_mode">
+          <option value="0">0 - Awake (display on)</option>
+          <option value="1">1 - Light (display off, 80 MHz; ÖBB stays connected)</option>
+          <option value="2">2 - Medium (Light + ÖBB WebSocket off)</option>
+          <option value="3">3 - Heavy (Medium + Wi-Fi off; web UI asleep)</option>
+        </select>
+        <div class="msg muted">Used only when presence polling reports on outside night hours. 0 leaves the monitor awake. Night hours always use the Sleep ECO Level.</div>
       </div>
     </div>
 
     <h2 style="margin-top:16px">Night Hours &amp; Presence Polling</h2>
+    <div class="msg muted" style="margin-bottom:10px">Automatic ECO uses the Sleep ECO Level above, and the Present ECO Level when presence is on outside night hours. Configure night hours, presence polling, or both. Night windows use the timezone below.</div>
     <div class="grid2">
       <div>
         <label>Timezone Preset</label>
@@ -166,20 +179,23 @@ a{color:var(--accent)}
         <button type="button" onclick="copyMonWeekdays()">Copy Mon to Tue-Fri</button>
       </div>
       <div class="night-grid" id="night_grid"></div>
+      <div class="msg muted">Night hours only: enters ECO at each window start and wakes when the window ends. Windows may cross midnight (e.g. 23:00-06:00).</div>
     </div>
 
     <div class="grid2" style="margin-top:12px">
       <div>
-        <label>Presence Polling URL (HA JSON or on/off)</label>
+        <label>Presence Polling URL</label>
         <div class="inline-group">
           <input type="text" id="poll_url" placeholder="http://homeassistant.local:8123/api/states/...">
           <button type="button" id="poll_btn" onclick="checkPoll()">Check</button>
         </div>
         <div id="poll_msg" class="msg"></div>
+        <div class="msg muted">Response must be plain on/off or Home Assistant JSON with a state field. Poll errors and unknown states leave the current mode unchanged.</div>
       </div>
       <div>
-        <label>Poll Interval (0 = off, min 10s)</label>
+        <label>Poll Interval (seconds; 0 = off)</label>
         <input type="number" id="poll_interval" min="0" max="86400">
+        <div class="msg muted">Presence polling: state off -> Sleep ECO Level, state on -> Present ECO Level, checked at this interval (minimum 10s).</div>
       </div>
       <div>
         <label>Bearer Token (<span id="tok_state">not set</span>)</label>
@@ -190,6 +206,14 @@ a{color:var(--accent)}
           <input type="checkbox" id="clear_poll_token"> Clear saved token
         </label>
       </div>
+    </div>
+
+    <div class="msg muted" style="margin-top:10px">
+      <b>How the modes combine:</b><br>
+      • Night hours only: Sleep level during the window, awake outside (Present level is not used).<br>
+      • Presence only: presence on -> Present level; presence off -> Sleep level.<br>
+      • Both: inside the night window -> Sleep level (presence is not polled); outside -> presence on Present level / off Sleep level.<br>
+      • Neither: automatic ECO is disabled; use the override buttons.
     </div>
 
     <div class="row" style="margin-top:14px;justify-content:space-between">
@@ -283,6 +307,7 @@ async function loadConfig(){
   $('filter_eva').value=data.filter_eva||'';
   $('lines_count').value=String(data.lines_count||2);
   $('power_mode').value=String(data.power_mode??1);
+  $('present_mode').value=String(data.present_mode??0);
   $('tz').value=data.tz||'';
   $('poll_url').value=data.poll_url||'';
   $('poll_interval').value=String(data.poll_interval??60);
@@ -322,6 +347,7 @@ async function saveConfig(ev){
     filter_eva:$('filter_eva').value.trim(),
     lines_count:Number($('lines_count').value),
     power_mode:Number($('power_mode').value),
+    present_mode:Number($('present_mode').value),
     tz:$('tz').value.trim(),
     night,
     poll_url:$('poll_url').value.trim(),

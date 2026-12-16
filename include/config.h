@@ -22,6 +22,7 @@
 #define PREF_EVA_FILTER ("EVA_FILTER")
 #define PREF_EVA ("EVA_NR")
 #define PREF_ECO_MODE ("ECO_MODE")
+#define PREF_PRESENT_ECO ("PRESENT_ECO")
 #define PREF_ECO_STATE ("ECO_STATE")
 #define PREF_ACTIVE_ECO ("ACT_ECO")
 #define PREF_BRIGHTNESS ("BRIGHTNESS")
@@ -71,6 +72,7 @@ class Configuration {
         String ram_eva;
         /* Power Mode Configuration */
         EcoMode ram_eco_mode;
+        EcoMode ram_present_eco_mode;
         EcoMode ram_active_eco_mode;
         EcoModeState ram_eco_state;
         double ram_brightness;
@@ -117,6 +119,10 @@ class Configuration {
         void set_eco_mode(EcoMode value);
         void set_eco_mode(int32_t value);
         EcoMode get_eco_mode();
+
+        void set_present_eco_mode(EcoMode value);
+        void set_present_eco_mode(int32_t value);
+        EcoMode get_present_eco_mode();
 
         void set_active_eco_mode(EcoMode value);
         EcoMode get_active_eco_mode();
