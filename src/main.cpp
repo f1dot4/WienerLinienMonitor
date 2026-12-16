@@ -32,9 +32,27 @@ void action_reset(unsigned long time_pressed);
 void action_switch_layout();
 void action_reconfigure();
 
+constexpr uint32_t MANUAL_WAKE_TIMEOUT_MS = 120000;
+portMUX_TYPE wake_override_mux = portMUX_INITIALIZER_UNLOCKED;
+volatile uint32_t wake_override_until_ms = 0;
+
+bool wake_override_active() {
+    portENTER_CRITICAL(&wake_override_mux);
+    uint32_t until = wake_override_until_ms;
+    portEXIT_CRITICAL(&wake_override_mux);
+    return until != 0 && (int32_t)(until - (uint32_t)millis()) > 0;
+}
+
+void set_wake_override(bool enable) {
+    uint32_t until = enable ? (uint32_t)millis() + MANUAL_WAKE_TIMEOUT_MS : 0;
+    portENTER_CRITICAL(&wake_override_mux);
+    wake_override_until_ms = until;
+    portEXIT_CRITICAL(&wake_override_mux);
+}
+
 void activate_eco_mode();
 void activate_eco_mode(EcoMode target_mode, EcoModeState target_state);
-void deactivate_eco_mode();
+void deactivate_eco_mode(bool manual_wake = false);
 void apply_auto_eco_level(EcoMode target);
 void restore_auto_heavy_sleep();
 
@@ -115,7 +133,7 @@ void task_screen_update(void* pvParameters) {
     TraficManager& traffic_manager = TraficManager::getInstance();
     Screen& screen = Screen::getInstance();
     while (true) {
-        if(!instance.is_portal_active()) {
+        if(!instance.is_portal_active() && !instance.is_eco_active()) {
             // Only draw if the config portal is not active
             if(traffic_manager.acquire() == pdTRUE){
                 if(screen.acquire() == pdTRUE){
@@ -176,9 +194,18 @@ void task_eco_supervisor(void* pvParameters) {
             } else if (pending.eco == PendingEcoRequest::LightOn) {
                 activate_eco_mode(ECO_LIGHT, pending.eco_state);
             } else if (pending.eco == PendingEcoRequest::Off) {
-                deactivate_eco_mode();
+                deactivate_eco_mode(true);
             }
             last_eval_ms = millis();
+        }
+
+        bool override_now = wake_override_active();
+        static bool override_was_active = false;
+        if (override_now) {
+            override_was_active = true;
+        } else if (override_was_active) {
+            override_was_active = false;
+            last_eval_ms = millis() - (static_cast<unsigned long>(MAX_POLL_INTERVAL_SEC) * 1000UL) - 1UL; // force immediate eval after timeout
         }
 
         String poll_url = config.get_poll_url();
@@ -206,7 +233,7 @@ void task_eco_supervisor(void* pvParameters) {
             last_eval_ms = now_ms;
 
             if (pm.eco_acquire() == pdTRUE) {
-                if (!pm.is_portal_active()) {
+                if (!override_now && !pm.is_portal_active()) {
                     struct tm now_tm;
                     bool has_time = night_enabled && get_current_local_time(now_tm);
                     bool in_night = has_time && is_in_night_hours(now_tm, config);
@@ -355,7 +382,7 @@ void action_eco_mode(unsigned long time_pressed){
                     break;
                 case ECO_ON:
                 case ECO_AUTOMATIC_ON:
-                    deactivate_eco_mode();
+                    deactivate_eco_mode(true);
                     break;
                 default:
                     break;
@@ -407,6 +434,8 @@ void activate_eco_mode(EcoMode target_mode, EcoModeState target_state) {
         return;
     }
 
+    set_wake_override(false);
+
     // Mark ECO active before closing OEBB / fading display so background tasks
     // observe is_eco_active() == true immediately.
     config.set_eco_mode_state(target_state);
@@ -418,7 +447,7 @@ void activate_eco_mode(EcoMode target_mode, EcoModeState target_state) {
     pm.eco_release();
 }
 
-void deactivate_eco_mode() {
+void deactivate_eco_mode(bool manual_wake) {
     PowerManager& pm = PowerManager::getInstance();
     Configuration& config = Configuration::getInstance();
     if (pm.eco_acquire() != pdTRUE) {
@@ -440,6 +469,9 @@ void deactivate_eco_mode() {
     }
 
     pm.eco_release();
+    if (manual_wake) {
+        set_wake_override(true);
+    }
 }
 
 void apply_auto_eco_level(EcoMode target) {

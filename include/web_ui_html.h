@@ -92,12 +92,12 @@ a{color:var(--accent)}
         </div>
         <label style="margin-top:10px">ECO Override (applies immediately)</label>
         <div class="row">
-          <button type="button" class="primary" onclick="ctrl({eco:'off'})">Wake</button>
+          <button type="button" class="primary" onclick="ctrl({eco:'off'})">Wake (120s)</button>
           <button type="button" onclick="ctrl({eco:'light'})">Light</button>
           <button type="button" onclick="ctrl({eco:'medium'})">Medium</button>
           <button type="button" onclick="ctrl({eco:'heavy'})">Heavy</button>
         </div>
-        <div class="msg muted">Changes the current ECO mode now. Does not change the Sleep or Present ECO Levels. A manual override is remembered across reboots and pauses automatic night/presence control until Wake.</div>
+        <div class="msg muted">Changes the current ECO mode now. Does not change the Sleep or Present ECO Levels. Light/Medium/Heavy are manual overrides remembered across reboots and pause automation until Wake. Wake keeps the monitor awake for 120 seconds, then automatic night/presence control resumes.</div>
       </div>
     </div>
     <div id="ctrl_msg" class="msg"></div>

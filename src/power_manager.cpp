@@ -337,16 +337,17 @@ void PowerManager::setup() {
         }
     });
 
-    if (WiFi.psk().length() == 0) {
-        this->_tft.fillScreen(COLOR_BG);
-        this->_tft.setCursor(0, 0, INSTRUCTION_FONT_SIZE);
-        this->_tft.setTextColor(COLOR_TEXT_YELLOW, COLOR_BG);
-        this->_tft.println("Setup Mode Active");
-        this->_tft.println("------------------");
-        this->_tft.println("Connect to WiFi:");
-        this->_tft.setTextColor(COLOR_TEXT_GREEN);
-        this->_tft.println(StringDatabase::GetWiFissid());
-    }
+    wifi_manager.setAPCallback([this](WiFiManager*) {
+        TFT_eSPI& tft = this->get_tft();
+        tft.fillScreen(COLOR_BG);
+        tft.setCursor(0, 0, INSTRUCTION_FONT_SIZE);
+        tft.setTextColor(COLOR_TEXT_YELLOW, COLOR_BG);
+        tft.println("Setup Mode Active");
+        tft.println("------------------");
+        tft.println("Connect to WiFi:");
+        tft.setTextColor(COLOR_TEXT_GREEN);
+        tft.println(StringDatabase::GetWiFissid());
+    });
 
     // Set a 15min timeout if no client connects to the soft AP to restart ESP.
     // This is helpful to avoid the device hanging on the setup screen if it is already configured
