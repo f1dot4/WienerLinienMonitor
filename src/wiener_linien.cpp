@@ -100,6 +100,9 @@ void WLDeparture::task_update(void * pvParameters) {
 
             // Start the HTTP request, reuse the SSL connection to avaoid failure because of heap fragmentation
             https.begin(instance->secure_client, url);
+            https.setReuse(false);
+            https.setConnectTimeout(5000);
+            https.setTimeout(5000);
             int http_code = https.GET();
 
             // Check if the request was successful

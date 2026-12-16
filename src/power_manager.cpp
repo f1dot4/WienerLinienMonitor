@@ -738,11 +738,17 @@ void PowerManager::eco_mode_off() {
     switch (active_mode) {
         case ECO_HEAVY:
             set_cpu_frequency(240);
-            task_resume();
+            // Show feedback and backlight before the blocking Wi-Fi reconnect (up to 5s).
+            this->_tft.fillScreen(COLOR_BG);
+            this->_tft.setCursor(0, 0, INSTRUCTION_FONT_SIZE);
+            this->_tft.setTextColor(COLOR_TEXT_YELLOW, COLOR_BG);
+            this->_tft.println(F("\n\n\nWaking up..."));
+            display_on();
             if (wifi_start()) {
                 start_http_server();
             }
-            display_on();
+            this->_tft.fillScreen(COLOR_BG);
+            task_resume();
             break;
         case ECO_MEDIUM:
             set_cpu_frequency(240);
