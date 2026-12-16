@@ -247,6 +247,7 @@ std::vector<Monitor> TraficManager::get_snapshot() {
 void TraficManager::update(const std::vector<Monitor>& vec) {
     Screen& screen = Screen::getInstance();
     prev_iterations = 0;
+    ever_updated = true;
     if (vec.size() > 0){
         Serial.printf("Updating data with %d monitors:\n", vec.size());
         for (auto& monitor : vec) {
@@ -271,7 +272,7 @@ void TraficManager::updateScreen() {
     Screen& screen = Screen::getInstance();
     Configuration& config = Configuration::getInstance();
     if (!this->has_data()) {
-        screen.DrawCenteredText("No Real-Time information available.");
+        screen.DrawCenteredText(ever_updated ? "No Real-Time information available." : "Loading departures...");
         return;
     }
     const int32_t number_text_lines = config.get_number_lines();

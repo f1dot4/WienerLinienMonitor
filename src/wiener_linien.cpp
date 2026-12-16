@@ -99,47 +99,58 @@ void WLDeparture::task_update(void * pvParameters) {
             Serial.printf("Fetching: %s\n", url);
 
             // Start the HTTP request, reuse the SSL connection to avaoid failure because of heap fragmentation
-            https.begin(instance->secure_client, url);
-            https.setReuse(false);
-            https.setConnectTimeout(5000);
-            https.setTimeout(5000);
-            int http_code = https.GET();
+            int http_code = -1;
+            for (int attempt = 0; attempt < 3; attempt++) {
+                https.begin(instance->secure_client, url);
+                https.setReuse(false);
+                https.setConnectTimeout(5000);
+                https.setTimeout(5000);
+                http_code = https.GET();
 
-            // Check if the request was successful
-            if (http_code == HTTP_CODE_OK) {
-                JsonDocument root;
-                // Stream parsing was disabled because large multi-stop responses fail.
-                DeserializationError error = deserializeJson(
-                    root,
-                    https.getString(),
-                    DeserializationOption::Filter(filter),
-                    DeserializationOption::NestingLimit(16)
-                );
-                if (error) {
-                    Serial.printf("JSON parsing error: %S\n", error.c_str());
-                    if (error.code() == DeserializationError::Code::NoMemory) {
-                        // Not enough memory to parse - restarting
-                        Serial.println(F("Not enough memory to deserialise the json from WienerLinien API"));
-                        delay(ERROR_RESET_DELAY);
-                        ESP.restart();
+                if (http_code == HTTP_CODE_OK) {
+                    JsonDocument root;
+                    // Stream parsing was disabled because large multi-stop responses fail.
+                    DeserializationError error = deserializeJson(
+                        root,
+                        https.getString(),
+                        DeserializationOption::Filter(filter),
+                        DeserializationOption::NestingLimit(16)
+                    );
+                    if (error) {
+                        Serial.printf("JSON parsing error: %S\n", error.c_str());
+                        if (error.code() == DeserializationError::Code::NoMemory) {
+                            // Not enough memory to parse - restarting
+                            Serial.println(F("Not enough memory to deserialise the json from WienerLinien API"));
+                            delay(ERROR_RESET_DELAY);
+                            ESP.restart();
+                        }
+                    } else if (xSemaphoreTake(instance->internal_mutex, portMAX_DELAY) == pdTRUE) {
+                        instance->monitors.clear();
+                        instance->fill_monitors_from_json(root);
+                        xSemaphoreGive(instance->internal_mutex);
+                        // Notify data coordinator of data update
+                        if(instance->notification != nullptr){
+                            xTaskNotifyGive(instance->notification);
+                        } else {
+                            Serial.println(F("Data update notification skipped."));
+                        }
+                        Serial.printf("Merged into %ld monitors.\n", instance->monitors.size());
                     }
-                } else if (xSemaphoreTake(instance->internal_mutex, portMAX_DELAY) == pdTRUE) {
-                    instance->monitors.clear();
-                    instance->fill_monitors_from_json(root);
-                    xSemaphoreGive(instance->internal_mutex);
-                    // Notify data coordinator of data update
-                    if(instance->notification != nullptr){
-                        xTaskNotifyGive(instance->notification);
-                    } else {
-                        Serial.println(F("Data update notification skipped."));
-                    }
-                    Serial.printf("Merged into %ld monitors.\n", instance->monitors.size());
+                    https.end();
+                    break;
                 }
-            } else {
-                Serial.printf("HTTP Code: %d\n", http_code);
-                // Transient SSL/connection errors (e.g. -29312 EOF -> -1) are retried on the next timer tick.
+
+                https.end();
+                if (http_code >= 0) {
+                    Serial.printf("HTTP Code: %d\n", http_code);
+                    break;
+                }
+                // Retry transient DNS/SSL/connection failures immediately instead of waiting for the next tick.
+                Serial.printf("HTTP Code: %d (retry %d)\n", http_code, attempt + 1);
+                if (attempt < 2) {
+                    vTaskDelay(pdMS_TO_TICKS(2000));
+                }
             }
-            https.end();
             network.release();
         }
     }

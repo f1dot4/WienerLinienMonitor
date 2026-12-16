@@ -95,6 +95,7 @@ class TraficManager {
         int countdown_idx;
         TrafficClock* p_trafic_clock;
         long prev_iterations = 0;
+        bool ever_updated = false;
 
         explicit TraficManager();
         ~TraficManager();
